@@ -1,10 +1,10 @@
 'use strict';
 (() => {
-  const VERSION = '3.0（2026-11-16 記録を GitHub に保存）';
+  const VERSION = '3.1（2026-11-28 おこづかい）';
   const $ = (id) => document.getElementById(id);
 
   // ---------- storage ----------
-  const LS = { settings: 'pl.settings', records: 'pl.records', queue: 'pl.queue', session: 'pl.session', sel: 'pl.sel' };
+  const LS = { settings: 'pl.settings', records: 'pl.records', queue: 'pl.queue', session: 'pl.session', sel: 'pl.sel', allow: 'pl.allow', allowQ: 'pl.allowQ' };
   function load(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function save(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } }
 
@@ -119,6 +119,9 @@
   let toastTimer = 0;
   function toast(msg) {
     const t = $('toast');
+    // an open dialog sits above everything else: show the message inside it
+    const host = document.querySelector('dialog[open]') || document.body;
+    if (t.parentNode !== host) host.append(t);
     t.textContent = msg; t.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
@@ -200,8 +203,14 @@
   // everything in the repository; only files that changed since the last look are read again
   async function cloudGet() {
     const st = theStore();
-    let recs = [], set = null;
+    let recs = [], set = null, allow = null;
     for (const f of await st.tree()) {
+      if (f.path === ALLOW_PATH) {
+        let c = fileCache[f.path];
+        if (!c || c.sha !== f.sha) c = fileCache[f.path] = { sha: f.sha, allow: parseAllow(await st.blob(f.sha)) };
+        allow = c.allow;
+        continue;
+      }
       const k = L.kindOf(f.path);
       if (!k || (k.kind !== 'pianoYear' && k.kind !== 'pianoSettings')) continue;
       let c = fileCache[f.path];
@@ -211,7 +220,7 @@
       }
       if (k.kind === 'pianoYear') recs = recs.concat(c.records); else set = c.settings;
     }
-    return { ok: true, records: recs, settings: set };
+    return { ok: true, records: recs, settings: set, allow };
   }
   // adds sessions of one year (those already there are left alone)
   function cloudAdd(list, year) {
@@ -268,6 +277,18 @@
           queue = queue.filter((x) => !sent.includes(x));
           save(LS.queue, queue);
         }
+        // おこづかい: the waiting changes are applied on top of the file as it is now
+        while (allowQ.length) {
+          const ops = allowQ.slice();
+          const r = await theStore().update(ALLOW_PATH, (text) => {
+            const next = applyAllow(text ? parseAllow(text) : {}, ops);
+            return { text: formatAllow(next), value: next };
+          }, 'piano: allowance');
+          allowBase = r.value;
+          save(LS.allow, allowBase);
+          allowQ = allowQ.slice(ops.length);
+          save(LS.allowQ, allowQ);
+        }
         syncState = 'ok';
       } catch (e) {
         syncState = 'offline';
@@ -297,7 +318,11 @@
         if (normalizePeople(settings)) pushSettings();
         save(LS.settings, settings);
       }
+      allowBase = j.allow || {};
+      save(LS.allow, allowBase);
       syncState = queue.length ? 'offline' : 'ok';
+      // the records are up to date now: fix the results of the weeks that are over
+      if (syncState === 'ok' && !allowQ.length) settleAllow();
     } catch (e) {
       syncState = 'offline';
       syncKind = (e && e.kind) || '';
@@ -323,6 +348,301 @@
     else if (syncState === 'ok') el.textContent = '保存ずみ';
     else el.textContent = '保存先を確認しています…';
   }
+
+  // ---------- おこづかい ----------
+  // A child who reaches the week's goal (Monday–Sunday, the same goal as the weekly check) gets money for that week,
+  // more for each week in a row: yen[0] for the 1st week, yen[1] for the 2nd … and the last amount from then on.
+  // A week that misses the goal gives nothing and the count starts again (2026-11-28, the user's rules).
+  // piano/allowance.json in the data repository holds
+  //   rules  { kids: [person ids], start: Monday 'YYYY-MM-DD', yen: [...], updatedAt }
+  //   weeks  { Monday: { person: { ok, done, goal (seconds), n (weeks in a row), yen } } } — fixed once the week is over,
+  //          so later changes of goals or amounts do not change money already earned (「計算しなおす」 does)
+  //   pay    [{ id, date, person, yen, at }] — money handed over
+  // Changes wait in a queue of operations that is applied on top of the file as it is (several devices may write).
+  const ALLOW_PATH = 'piano/allowance.json';
+  const ALLOW_PASS = '123';   // a light lock so the children do not open the parents' screen (the code is public)
+  const DEFAULT_YEN = [100, 200, 300, 400, 500];
+  let allowBase = load(LS.allow, null) || {};   // the file as last read or written
+  let allowQ = load(LS.allowQ, []);
+  const yen = (n) => `${Math.round(n || 0).toLocaleString('ja-JP')}円`;
+  const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+  // the Monday on or after a day
+  function mondayFrom(k) { const d = parseKey(k), m = mondayOf(d); return dkey(m < d ? addDays(m, 7) : m); }
+  function defaultRules() {
+    return { kids: settings.people.slice(1).map((p) => p.id), start: mondayFrom(settings.since || dkey(new Date())), yen: DEFAULT_YEN.slice(), updatedAt: 0 };
+  }
+  function parseAllow(text) {
+    const j = L.json(text) || {};
+    return { rules: j.rules || null, weeks: j.weeks || {}, pay: Array.isArray(j.pay) ? j.pay : [] };
+  }
+  function formatAllow(s) {
+    const weeks = Object.keys(s.weeks || {}).sort().map((k) => `${JSON.stringify(k)}: ${JSON.stringify(s.weeks[k])}`);
+    const pay = (s.pay || []).slice().sort((a, b) => ((a.date + a.at) < (b.date + b.at) ? -1 : 1)).map((x) => JSON.stringify(x));
+    return `{\n"schema": 1,\n"rules": ${JSON.stringify(s.rules || null)},\n"weeks": {\n${weeks.join(',\n')}\n},\n"pay": [\n${pay.join(',\n')}\n]\n}\n`;
+  }
+  function applyAllow(base, ops) {
+    const s = { rules: base.rules || null, weeks: Object.assign({}, base.weeks), pay: (base.pay || []).slice() };
+    for (const o of ops) {
+      if (o.op === 'rules') {
+        if (!s.rules || (o.rules.updatedAt || 0) >= (s.rules.updatedAt || 0)) s.rules = o.rules;
+      } else if (o.op === 'settle') {
+        // a week someone else fixed already stays as it is
+        if (!s.rules && o.rules) s.rules = o.rules;
+        for (const [mon, byKid] of Object.entries(o.weeks)) {
+          const w = s.weeks[mon] = Object.assign({}, s.weeks[mon]);
+          for (const [kid, e] of Object.entries(byKid)) if (!w[kid]) w[kid] = e;
+        }
+      } else if (o.op === 'recalc') {
+        s.weeks = JSON.parse(JSON.stringify(o.weeks));
+      } else if (o.op === 'pay') {
+        if (!s.pay.some((x) => x.id === o.pay.id)) s.pay.push(o.pay);
+      } else if (o.op === 'unpay') {
+        s.pay = s.pay.filter((x) => x.id !== o.id);
+      }
+    }
+    return s;
+  }
+  const allowState = () => applyAllow(allowBase, allowQ);
+  const allowRules = (st) => (st || allowState()).rules || defaultRules();
+  function pushAllow(op) { allowQ.push(op); save(LS.allowQ, allowQ); flush(); }
+  const yenFor = (table, n) => (n > 0 && table.length ? table[Math.min(n, table.length) - 1] || 0 : 0);
+  const weekDone = (w) => (w.goalAll > 0 ? w.done >= w.goalAll : w.done > 0);
+  function judgeWeek(p, monKey, prevN, table) {
+    const mon = parseKey(monKey);
+    const w = weekOf(p, mon, addDays(mon, 7));
+    const ok = weekDone(w);
+    const n = ok ? prevN + 1 : 0;
+    return { ok, done: Math.round(w.done), goal: w.goalAll, n, yen: ok ? yenFor(table, n) : 0 };
+  }
+  // every finished week of one child since the start: the fixed ones as saved, the others judged now
+  // (fresh: judge them all again from the records with the rules as they are now)
+  function allowWeeks(kid, st, fresh) {
+    const rules = allowRules(st), p = person(kid);
+    const out = [];
+    if (!p) return out;
+    const thisMon = dkey(mondayOf(new Date()));
+    let prevN = 0;
+    for (let d = mondayOf(parseKey(rules.start)); dkey(d) < thisMon; d = addDays(d, 7)) {
+      const k = dkey(d);
+      const saved = !fresh && st.weeks[k] && st.weeks[k][kid];
+      const e = saved ? Object.assign({}, saved, { settled: true }) : judgeWeek(p, k, prevN, rules.yen);
+      e.mon = k;
+      prevN = e.n || 0;
+      out.push(e);
+    }
+    return out;
+  }
+  function allowSummary(kid, st) {
+    const weeks = allowWeeks(kid, st);
+    const earned = weeks.reduce((a, e) => a + (e.yen || 0), 0);
+    const paid = st.pay.filter((x) => x.person === kid).reduce((a, x) => a + (x.yen || 0), 0);
+    return { weeks, earned, paid, left: earned - paid, n: weeks.length ? weeks[weeks.length - 1].n || 0 : 0 };
+  }
+  // fix the results of the weeks that are over (called only with up-to-date records from the repository)
+  function settleAllow() {
+    const st = allowState();
+    const rules = allowRules(st);
+    const add = {};
+    let any = false;
+    for (const kid of rules.kids) {
+      for (const e of allowWeeks(kid, st)) {
+        if (e.settled) continue;
+        (add[e.mon] = add[e.mon] || {})[kid] = { ok: e.ok, done: e.done, goal: e.goal, n: e.n, yen: e.yen };
+        any = true;
+      }
+    }
+    if (any) pushAllow(st.rules ? { op: 'settle', weeks: add } : { op: 'settle', weeks: add, rules });
+  }
+  function recalcWeeks(st) {
+    const weeks = {};
+    for (const kid of allowRules(st).kids) {
+      for (const e of allowWeeks(kid, st, true)) (weeks[e.mon] = weeks[e.mon] || {})[kid] = { ok: e.ok, done: e.done, goal: e.goal, n: e.n, yen: e.yen };
+    }
+    return weeks;
+  }
+
+  // home: what each child has, and what this week can bring
+  function renderAllow() {
+    const st = allowState();
+    const rules = allowRules(st);
+    const kids = rules.kids.map(person).filter(Boolean);
+    $('allowPanel').hidden = !kids.length;
+    if (!kids.length) return;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const mon = mondayOf(today);
+    const startMon = mondayOf(parseKey(rules.start));
+    $('allowList').replaceChildren(...kids.map((p) => {
+      const s = allowSummary(p.id, st);
+      const w = weekOf(p, mon, today);
+      const next = yenFor(rules.yen, s.n + 1);
+      let line;
+      if (mon < startMon) line = `${md(startMon)}（月）の週から はじまります`;
+      else if (weekDone(w)) line = `今週の目標たっせい！ 来週の月曜に +${yen(next)}`;
+      else if (w.goalAll > 0) line = `今週の目標まで あと${fmtSec(w.goalAll - w.done)}・たっせいで +${yen(next)}`;
+      else line = `今週 ピアノを弾くと +${yen(next)}`;
+      return h('div', { class: 'akid', style: { '--c': colorOf(p) } },
+        h('div', { class: 'atop' }, chip(p.id),
+          h('span', { class: 'abal' }, 'もらえるお金 ', h('b', { class: 'num', text: yen(s.left) }))),
+        s.n >= 1 ? h('div', { class: 'astreak', text: `いま ${s.n}週れんぞく たっせい中！` }) : '',
+        h('div', { class: 'anext num', text: line }),
+        h('div', { class: 'small num', text: `これまでの合計 ${yen(s.earned)}・わたしずみ ${yen(s.paid)}` }));
+    }));
+    if ($('allowMore').open) renderAllowHist();
+  }
+  // one child's weeks and payments, newest first
+  function allowHistRows(kid, st, editable) {
+    const p = person(kid);
+    const rows = allowWeeks(kid, st).map((e) => {
+      const d = parseKey(e.mon);
+      let note = '';
+      if (editable && e.settled && p && judgeWeek(p, e.mon, 0, []).ok !== e.ok) note = '（記録が変わっています）';
+      return { key: `${e.mon} 0`, el: h('div', { class: 'yrow' },
+        h('span', { class: 'num', text: `${md(d)}〜${md(addDays(d, 6))}` }),
+        h('span', { class: 'ywhat num' }, e.ok ? `たっせい（${e.n}週れんぞく）` : `とどかず（${fmtSec(e.done)} / ${fmtMin(Math.round((e.goal || 0) / 60))}）`,
+          e.settled ? '' : h('span', { class: 'ynote', text: '（まだ決まっていません）' }),
+          note ? h('span', { class: 'ynote', text: note }) : ''),
+        h('b', { class: 'num' + (e.yen ? ' plus' : ''), text: e.yen ? `+${yen(e.yen)}` : '0円' })) };
+    });
+    for (const x of st.pay.filter((y) => y.person === kid)) {
+      const d = parseKey(x.date);
+      let del = '';
+      if (editable) {
+        del = h('button', { class: 'del', type: 'button', text: '消す' });
+        del.addEventListener('click', () => {
+          if (!del.classList.contains('sure')) {
+            del.classList.add('sure'); del.textContent = '本当に消す';
+            setTimeout(() => { del.classList.remove('sure'); del.textContent = '消す'; }, 4000);
+            return;
+          }
+          pushAllow({ op: 'unpay', id: x.id });
+          renderAllowAdmin(); renderAllow();
+          toast('支払いの記録を消しました');
+        });
+      }
+      rows.push({ key: `${x.date} 1 ${x.at}`, el: h('div', { class: 'yrow pay' },
+        h('span', { class: 'num', text: md(d) }),
+        h('span', { class: 'ywhat', text: 'わたした' }),
+        h('b', { class: 'num minus', text: `−${yen(x.yen)}` }), del) });
+    }
+    rows.sort((a, b) => (a.key < b.key ? 1 : -1));
+    return rows.length ? rows.map((r) => r.el) : [h('div', { class: 'empty', text: 'まだありません' })];
+  }
+  function renderAllowHist() {
+    const st = allowState();
+    $('allowHist').replaceChildren(...allowRules(st).kids.map(person).filter(Boolean).map((p) =>
+      h('div', { class: 'ahist' }, chip(p.id), h('div', { class: 'ylist' }, allowHistRows(p.id, st, false)))));
+  }
+  $('allowMore').addEventListener('toggle', () => { if ($('allowMore').open) renderAllowHist(); });
+
+  // the parents' screen (password): hand over money, see the history, change the rules
+  const adlg = $('allowDlg');
+  let draft = null;   // rules being edited
+  function openAllow() {
+    $('allowPass').value = '';
+    $('allowPassInfo').textContent = '';
+    $('allowLock').hidden = false;
+    $('allowAdmin').hidden = true;
+    if (adlg.showModal) adlg.showModal(); else adlg.setAttribute('open', '');
+    setTimeout(() => $('allowPass').focus(), 50);
+  }
+  function closeAllow() {
+    draft = null;
+    if (adlg.close) adlg.close(); else adlg.removeAttribute('open');
+    renderHome();
+    refreshCloud(true);
+  }
+  $('allowLock').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if ($('allowPass').value.trim() !== ALLOW_PASS) { $('allowPassInfo').textContent = 'パスワードがちがいます'; return; }
+    $('allowLock').hidden = true;
+    $('allowAdmin').hidden = false;
+    draft = JSON.parse(JSON.stringify(allowRules()));
+    $('allowRuleInfo').textContent = '';
+    $('allowRecalcInfo').textContent = '';
+    renderAllowAdmin();
+    renderRules();
+  });
+  function renderAllowAdmin() {
+    const st = allowState();
+    const kids = allowRules(st).kids.map(person).filter(Boolean);
+    const opened = new Set([...$('allowKids').querySelectorAll('details[open]')].map((d) => d.dataset.kid));
+    $('allowKids').replaceChildren(...(kids.length ? kids.map((p) => {
+      const s = allowSummary(p.id, st);
+      const amt = h('input', { type: 'number', min: 1, max: 100000, step: 1, inputmode: 'numeric', placeholder: String(Math.max(0, s.left)), 'aria-label': `${p.name}にわたす金額`, style: { flex: '1 1 110px' } });
+      const give = h('button', { class: 'ok', type: 'button', text: 'わたした' });
+      give.addEventListener('click', () => {
+        const v = Math.round(Number(amt.value || Math.max(0, s.left)));
+        if (!(v > 0 && v <= 100000)) { toast('金額を入れてください'); return; }
+        pushAllow({ op: 'pay', pay: { id: newId(), date: dkey(new Date()), person: p.id, yen: v, at: new Date().toISOString() } });
+        renderAllowAdmin(); renderAllow();
+        toast(`${p.name}に ${yen(v)} わたしました`);
+      });
+      return h('section', { class: 'panel field akid', style: { '--c': colorOf(p) } },
+        h('div', { class: 'atop' }, chip(p.id), h('span', { class: 'abal' }, 'のこり ', h('b', { class: 'num', text: yen(s.left) }))),
+        h('div', { class: 'small num', text: `これまでの合計 ${yen(s.earned)}・わたしずみ ${yen(s.paid)}` }),
+        h('div', { class: 'row' }, amt, h('span', { text: '円' }), give),
+        h('p', { class: 'small', text: '金額を空のまま「わたした」を押すと、のこりを全部わたしたことになります。' }),
+        h('details', { class: 'guide', 'data-kid': p.id, open: opened.has(p.id) }, h('summary', { text: 'これまでの週と支払い' }), h('div', { class: 'ylist' }, allowHistRows(p.id, st, true))));
+    }) : [h('p', { class: 'small', text: '下の「ルール」で、おこづかいをもらう子どもをえらんでください。' })]));
+  }
+  function renderRules() {
+    const r = draft;
+    $('yenRows').replaceChildren(...r.yen.map((v, i) => {
+      const last = i === r.yen.length - 1;
+      const inp = h('input', { type: 'number', min: 0, max: 100000, step: 10, inputmode: 'numeric', value: v, 'aria-label': `${i + 1}週目の金額`, oninput: (e) => { r.yen[i] = Math.max(0, Math.round(Number(e.target.value) || 0)); } });
+      return h('label', { class: 'yenrow' }, h('span', { class: 'yl', text: last ? `${i + 1}週目から（ずっと）` : `${i + 1}週目` }), inp, h('span', { text: '円' }));
+    }));
+    $('yenLess').disabled = r.yen.length <= 1;
+    $('yenMore').disabled = r.yen.length >= 12;
+    $('allowStart').value = r.start;
+    $('allowStartNote').textContent = `${fmtDate(r.start)}の週から数えます`;
+    $('allowWho').replaceChildren(...settings.people.map((p) => {
+      const on = r.kids.includes(p.id);
+      return h('button', {
+        type: 'button', class: 'chip', 'aria-pressed': on ? 'true' : 'false',
+        style: { '--c': colorOf(p), border: on ? '2px solid var(--c)' : '2px solid transparent', padding: '4px 12px 4px 10px', opacity: on ? '1' : '.6' },
+        onclick: () => { r.kids = on ? r.kids.filter((k) => k !== p.id) : settings.people.map((q) => q.id).filter((k) => k === p.id || r.kids.includes(k)); renderRules(); },
+        text: p.name || '？',
+      });
+    }));
+  }
+  $('yenMore').addEventListener('click', () => { draft.yen.push(draft.yen[draft.yen.length - 1] || 0); renderRules(); });
+  $('yenLess').addEventListener('click', () => { draft.yen.pop(); renderRules(); });
+  $('allowStart').addEventListener('change', (e) => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) draft.start = dkey(mondayOf(parseKey(e.target.value)));
+    renderRules();
+  });
+  const connected = () => validCode(settings.cloud) && syncState === 'ok';
+  $('allowSaveRules').addEventListener('click', () => {
+    const before = allowRules();
+    const rules = { kids: draft.kids.slice(), start: draft.start, yen: draft.yen.slice(), updatedAt: Date.now() };
+    pushAllow({ op: 'rules', rules });
+    // another first week changes every count after it: judge all weeks again
+    let msg = 'ルールを保存しました。金額は、これから決まる週から使われます';
+    if (rules.start !== before.start) {
+      if (validCode(settings.cloud)) pushAllow({ op: 'recalc', weeks: recalcWeeks(allowState()) });
+      msg = 'ルールを保存して、はじめの週から計算しなおしました';
+    }
+    $('allowRuleInfo').textContent = msg;
+    renderAllowAdmin(); renderAllow();
+  });
+  $('allowRecalc').addEventListener('click', () => {
+    const b = $('allowRecalc'), info = $('allowRecalcInfo');
+    if (!connected()) { info.textContent = '記録の保存先につながっているときにできます（ネットを確かめて、あとでもう一度）'; return; }
+    if (!b.classList.contains('sure')) {
+      b.classList.add('sure'); b.textContent = '本当に計算しなおす';
+      setTimeout(() => { b.classList.remove('sure'); b.textContent = '計算しなおす'; }, 5000);
+      return;
+    }
+    b.classList.remove('sure'); b.textContent = '計算しなおす';
+    pushAllow({ op: 'recalc', weeks: recalcWeeks(allowState()) });
+    info.textContent = '今の記録とルールで、はじめの週から計算しなおしました';
+    renderAllowAdmin(); renderAllow();
+  });
+  $('openAllow').addEventListener('click', openAllow);
+  $('closeAllow').addEventListener('click', closeAllow);
+  adlg.addEventListener('cancel', (e) => { e.preventDefault(); closeAllow(); });
 
   // ---------- keyboard drawings ----------
   const WHITE_PC = [0, 2, 4, 5, 7, 9, 11];
@@ -389,6 +709,7 @@
     $('startSub').textContent = !sel.length ? '名前をタップしてえらんでね'
       : sel.length === 1 ? `${sel[0].name} のれんしゅう` : `${sel.map((p) => p.name).join('・')} の連弾`;
     renderWeek();
+    renderAllow();
     renderHist();
     renderSync();
   }
@@ -751,10 +1072,14 @@
       // this week including today: how much is still missing of the goals up to and including today
       const w = weekOf(p, mondayOf(today), addDays(today, 1));
       const weekShort = w.goalPast - w.done;
+      const ar = allowRules();
+      const allowLine = ar.kids.includes(id) && mondayOf(today) >= mondayOf(parseKey(ar.start)) && weekDone(w)
+        ? h('div', { class: 'small goal', text: `今週の目標たっせい！ おこづかい +${yen(yenFor(ar.yen, allowSummary(id, allowState()).n + 1))}` }) : '';
       return h('div', { style: { '--c': colorOf(p) } }, chip(id),
         h('b', { class: 'num', text: `今日 ${fmtSec(sec)}` }),
         goal && sec >= goal ? h('span', { class: 'goal', text: '今日の目標たっせい！' }) : (goal ? h('span', { class: 'small num', text: `今日の目標まで あと${fmtSec(goal - sec)}` }) : ''),
         weekShort > 0 ? h('div', { class: 'small num warnline', text: `今週は あと${fmtSec(weekShort)} 足りません` }) : '',
+        allowLine,
         st >= 2 ? h('div', { class: 'small', text: `${st}日れんぞく` }) : '');
     }));
   }
@@ -910,6 +1235,10 @@
     if (!changed) return;
     syncState = validCode(url) ? 'wait' : 'local';
     queue = queue.filter((q) => q.action !== 'settings');
+    // おこづかい: payments and rules made here go to the new place; week results are judged again there
+    allowBase = {};
+    allowQ = allowQ.filter((o) => o.op !== 'settle' && o.op !== 'recalc');
+    save(LS.allow, allowBase); save(LS.allowQ, allowQ);
     if (validCode(url)) {
       const pending = new Set(queue.filter((q) => q.action === 'add').map((q) => q.record.id));
       for (const r of records) if (!pending.has(r.id)) queue.push({ action: 'add', record: r });

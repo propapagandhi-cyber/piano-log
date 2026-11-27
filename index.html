@@ -223,6 +223,29 @@ input[type=text], input[type=url], input[type=number], input[type=date], select,
 body.score .wrap { display: none; }
 .guide summary { cursor: pointer; font-weight: 700; color: var(--p4); }
 .guide ol { margin: 10px 0 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+/* おこづかい */
+.allow { display: flex; flex-direction: column; gap: 12px; }
+.akid { display: flex; flex-direction: column; gap: 3px; }
+.allow .akid + .akid { border-top: 1px solid var(--line); padding-top: 12px; }
+.akid .atop { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
+.akid .abal { font-size: 13px; color: var(--muted); font-weight: 700; }
+.akid .abal b { font-size: 24px; font-weight: 800; color: var(--ink); }
+.akid .astreak { color: var(--c); font-weight: 800; font-size: 14px; }
+.akid .anext { font-size: 14px; }
+.ahist { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; align-items: flex-start; }
+.ylist { display: flex; flex-direction: column; width: 100%; }
+.yrow { display: grid; grid-template-columns: auto 1fr auto auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.yrow:first-child { border-top: 0; }
+.yrow .ywhat { color: var(--muted); }
+.yrow .ynote { color: var(--warn); margin-left: 4px; }
+.yrow b { font-weight: 800; font-size: 14px; }
+.yrow .plus { color: var(--good); }
+.yrow .minus { color: var(--warn); }
+.yrow .del { grid-column: 4; }
+.yenrow { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); font-weight: 700; }
+.yenrow .yl { flex: 0 0 9em; }
+.yenrow input { flex: 0 1 130px; }
+.ghost.sure { color: #fff; background: var(--warn); border-color: var(--warn); }
 .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 700; font-size: 14px; max-width: calc(100% - 32px); z-index: 10; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
@@ -267,6 +290,12 @@ body.score .wrap { display: none; }
       <h2>この1週間 <span id="weekRange"></span></h2>
       <div class="week" id="week"></div>
       <div class="legend" id="legend"></div>
+    </section>
+
+    <section class="panel" id="allowPanel" hidden>
+      <h2>おこづかい <button class="linkish" id="openAllow">おとなの人</button></h2>
+      <div class="allow" id="allowList"></div>
+      <details class="guide" id="allowMore" style="margin-top:12px"><summary>これまでの週</summary><div id="allowHist"></div></details>
     </section>
 
     <section class="panel">
@@ -373,6 +402,41 @@ body.score .wrap { display: none; }
       </details>
     </section>
     <p class="small" style="text-align:center" id="ver"></p>
+  </div>
+</dialog>
+
+<dialog id="allowDlg">
+  <div class="dlg">
+    <div class="dlg-head"><h2>おこづかい</h2><button class="ok" id="closeAllow">とじる</button></div>
+    <form id="allowLock" class="panel field">
+      <p class="small">おとなの人だけが使う画面です。</p>
+      <label class="field"><span>パスワード</span>
+        <input type="password" id="allowPass" inputmode="numeric" autocomplete="off" style="max-width:200px"></label>
+      <div class="row"><button class="ok" type="submit">ひらく</button><span class="small" id="allowPassInfo"></span></div>
+    </form>
+    <div id="allowAdmin" class="field" style="gap:16px" hidden>
+      <div id="allowKids" class="field" style="gap:16px"></div>
+
+      <section class="panel field">
+        <h2>ルール</h2>
+        <p class="small">月曜〜日曜の1週間で、週の目標（平日・休日の目標の合計）に届いたら、その週のおこづかいがもらえます。続いた週の数で金額が上がり、最後の金額がそのあとずっと続きます。届かなかった週は 0円で、次の週から1週目に戻ります。</p>
+        <div class="field" id="yenRows"></div>
+        <div class="row"><button class="ghost" id="yenMore" type="button">週をふやす</button><button class="ghost" id="yenLess" type="button">週をへらす</button></div>
+        <label class="field"><span>数えはじめる週</span><input type="date" id="allowStart" style="max-width:220px"></label>
+        <span class="small" id="allowStartNote"></span>
+        <div class="field"><span class="small">おこづかいをもらう人</span><div class="row" id="allowWho"></div></div>
+        <div class="row"><button class="ok" id="allowSaveRules" type="button">ルールを保存</button></div>
+        <span class="small" id="allowRuleInfo"></span>
+        <p class="small">金額を変えても、もう決まった週の金額はそのままです。週の結果は、その週が終わった次の月曜日に決まります。</p>
+      </section>
+
+      <section class="panel field">
+        <h2>計算しなおす</h2>
+        <p class="small">決まったあとで記録を手で追加したり消したりしたときや、目標・金額を前の週から変えたいときに使います。今の記録・目標・金額で、はじめの週から全部計算しなおします（支払いの記録はそのままです）。</p>
+        <div class="row"><button class="ghost" id="allowRecalc" type="button">計算しなおす</button></div>
+        <span class="small" id="allowRecalcInfo"></span>
+      </section>
+    </div>
   </div>
 </dialog>
 
