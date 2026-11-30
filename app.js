@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const VERSION = '3.1（2026-11-28 おこづかい）';
+  const VERSION = '3.2（2026-11-30 レッスン日）';
   const $ = (id) => document.getElementById(id);
 
   // ---------- storage ----------
@@ -16,7 +16,7 @@
   const SENS_LABEL = [['strict', 'きびしめ'], ['normal', 'ふつう'], ['loose', 'ゆるめ']];
   const AUTO_OPTS = [3, 5, 10, 15];
   const GOALS = [0, 10, 15, 20, 30, 45, 60, 90, 120];
-  const DEFAULT_GOAL = { w: 20, h: 45 };   // minutes on weekdays / on Saturdays, Sundays and holidays (2026-11-15)
+  const DEFAULT_GOAL = { w: 20, h: 45, l: 30 };   // minutes on weekdays / on Saturdays, Sundays and holidays (2026-11-15) / children on lesson days (2026-11-30)
   const NCOLORS = 5;
   const CONFIRM_MS = 15000; // a note counts as practice when another note was heard within 15 s
   const LEAD_MS = 5000;     // record from 5 s before the first piano sound…
@@ -83,10 +83,16 @@
   }
   // goals: weekday or holiday (Saturday, Sunday and 祝日 — calendar.js)
   const isOff = (d) => JPCal.isOff(d);
-  const goalOn = (p, d) => (isOff(d) ? p.goalH : p.goalW) || 0;
+  // レッスン日 (v3.2): days chosen in the settings (Saturdays with a piano lesson) have their own goal.
+  // Until a person's lesson goal is set, the children have 30 min and the first person (おとうさん) the holiday goal.
+  const isLesson = (d) => (settings.lessons || []).includes(dkey(d));
+  const lessonGoal = (p) => (p.goalL !== undefined ? p.goalL
+    : settings.people.indexOf(p) > 0 ? DEFAULT_GOAL.l : p.goalH);
+  const goalOn = (p, d) => (isLesson(d) ? lessonGoal(p) : isOff(d) ? p.goalH : p.goalW) || 0;
   function dayKind(d) {
     const name = JPCal.holidayName(d);
-    return name || (isOff(d) ? '休日' : '平日');
+    const kind = name || (isOff(d) ? '休日' : '平日');
+    return isLesson(d) ? (name ? `${name}・レッスン日` : 'レッスン日') : kind;
   }
   function mondayOf(d) {
     const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -332,8 +338,8 @@
   }
   function pushSettings() {
     queue = queue.filter((q) => q.action !== 'settings');
-    const { people, autoMin, sens, since, updatedAt } = settings;
-    queue.push({ action: 'settings', settings: { people, autoMin, sens, since, updatedAt } });
+    const { people, autoMin, sens, since, lessons, updatedAt } = settings;
+    queue.push({ action: 'settings', settings: { people, autoMin, sens, since, lessons: lessons || [], updatedAt } });
     save(LS.queue, queue);
     flush();
   }
@@ -770,12 +776,14 @@
     $('weekRange').textContent = `${mon.getMonth() + 1}/${mon.getDate()}（月）〜${l.getMonth() + 1}/${l.getDate()}（日）`;
     $('week').replaceChildren(...days.map((x) => {
       const isToday = x.k === dkey(today), future = x.d > today;
-      return h('div', { class: 'day' + (isToday ? ' today' : '') + (isOff(x.d) ? ' off' : '') + (future ? ' future' : ''), title: dayKind(x.d) },
+      const les = isLesson(x.d);
+      return h('div', { class: 'day' + (isToday ? ' today' : '') + (isOff(x.d) ? ' off' : '') + (les ? ' lesson' : '') + (future ? ' future' : ''), title: dayKind(x.d) },
         h('div', { class: 'bars' }, settings.people.map((p) => {
           const v = x.m.get(p.id) || 0;
           return h('span', { class: 'bar' + (v ? '' : ' zero'), title: `${p.name} ${fmtSec(v)}`, style: { '--c': colorOf(p), height: `${(v / max * 100).toFixed(1)}%` } });
         })),
-        h('div', { class: 'dl' }, isToday ? '今日' : WD[x.d.getDay()], h('br'), `${x.d.getDate()}`));
+        h('div', { class: 'dl' }, isToday ? '今日' : WD[x.d.getDay()], h('br'), `${x.d.getDate()}`,
+          les ? h('span', { class: 'les', text: 'レッスン' }) : null));
     }));
     const month = new Map();
     const mPrefix = dkey(today).slice(0, 7);
@@ -1179,9 +1187,27 @@
     const goalSelect = (p, field, label) => {
       const s = h('select', { 'aria-label': `${p.name}の${label}の目標`, onchange: (e) => { p[field] = Number(e.target.value); } },
         GOALS.map((g) => h('option', { value: g, text: g ? `${g}分` : 'なし' })));
-      s.value = String(p[field] || 0);
+      s.value = String((field === 'goalL' ? lessonGoal(p) : p[field]) || 0);
       return h('label', { class: 'gsel' }, h('span', { text: label }), s);
     };
+    // lesson days: Saturdays from 3 weeks ago to 10 weeks ahead (plus any other day already chosen in that span)
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const from = dkey(addDays(today, -21)), to = dkey(addDays(today, 70));
+    const keys = new Set((settings.lessons || []).filter((k) => k >= from && k <= to));
+    for (let d = addDays(today, -21); dkey(d) <= to; d = addDays(d, 1)) if (d.getDay() === 6) keys.add(dkey(d));
+    $('lessonSeg').replaceChildren(...[...keys].sort().map((k) => {
+      const on = (settings.lessons || []).includes(k), d = parseKey(k);
+      return h('button', {
+        type: 'button', 'aria-pressed': on ? 'true' : 'false', class: k < dkey(today) ? 'past' : null,
+        text: `${d.getMonth() + 1}/${d.getDate()}` + (d.getDay() === 6 ? '' : `(${WD[d.getDay()]})`),
+        onclick: () => {
+          const set = new Set(settings.lessons || []);
+          if (on) set.delete(k); else set.add(k);
+          settings.lessons = [...set].sort();
+          renderSettings();
+        },
+      });
+    }));
     $('pEdit').replaceChildren(...settings.people.map((p, i) => h('div', { class: 'prow', style: { '--c': colorOf(p) } },
       h('i'),
       h('input', { type: 'text', value: p.name, maxlength: 12, 'aria-label': `${i + 1}人目の名前`, oninput: (e) => { p.name = e.target.value.trim(); } }),
@@ -1189,7 +1215,7 @@
         class: 'del', type: 'button', 'aria-label': `${p.name}を消す`, text: '×', disabled: settings.people.length <= 1 ? true : null,
         onclick: () => { settings.people.splice(i, 1); renderSettings(); },
       }),
-      h('div', { class: 'goals' }, goalSelect(p, 'goalW', '平日'), goalSelect(p, 'goalH', '休日・祝日')))));
+      h('div', { class: 'goals' }, goalSelect(p, 'goalW', '平日'), goalSelect(p, 'goalH', '休日・祝日'), goalSelect(p, 'goalL', 'レッスン日')))));
     $('pAdd').disabled = settings.people.length >= 6;
     $('autoSeg').replaceChildren(...AUTO_OPTS.map((m) => h('button', {
       type: 'button', 'aria-pressed': settings.autoMin === m ? 'true' : 'false', text: `${m}分`,
@@ -1214,7 +1240,7 @@
   // what the settings were when the dialog opened: only a real change is sent to the repository,
   // so that connecting a new device does not put its default names over the family's
   let settingsSnap = '';
-  const settingsText = () => JSON.stringify([settings.people, settings.autoMin, settings.sens]);
+  const settingsText = () => JSON.stringify([settings.people, settings.autoMin, settings.sens, settings.lessons || []]);
   function openSettings(welcome) {
     settingsSnap = settingsText();
     $('welcome').hidden = !welcome;

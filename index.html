@@ -125,6 +125,10 @@ header .date { color: var(--muted); font-size: 14px; }
 .day.off .dl { color: var(--p3); }
 .day.future { opacity: .45; }
 .day.today .dl { color: var(--ink); font-weight: 800; }
+.week:has(.lesson) { margin-bottom: 12px; }
+.day.lesson { position: relative; }
+.day .les { position: absolute; left: 50%; transform: translateX(-50%); bottom: -13px; font-size: 9px; font-weight: 800; letter-spacing: -.02em; color: var(--p3); white-space: nowrap; }
+.seg button.past { opacity: .55; }
 .legend { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; font-size: 13px; }
 .lrow { display: grid; grid-template-columns: 10px minmax(0, 4.5em) 1fr; gap: 2px 8px; align-items: baseline; }
 .lrow i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); display: inline-block; }
@@ -346,6 +350,12 @@ body.score .wrap { display: none; }
       <h2>れんしゅうする人 <span>1日の目標（土日・祝日は休日）</span></h2>
       <div class="field" id="pEdit"></div>
       <div class="row" style="margin-top:10px"><button class="ghost" id="pAdd">人を追加</button></div>
+    </section>
+
+    <section class="panel field">
+      <h2>レッスンの日</h2>
+      <div class="seg" id="lessonSeg"></div>
+      <p class="small">ピアノのレッスンがある土曜日をタップしてください。その日は休日の目標のかわりに「レッスン日」の目標になります。</p>
     </section>
 
     <section class="panel field">
