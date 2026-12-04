@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const VERSION = '3.2（2026-11-30 レッスン日）';
+  const VERSION = '3.3（2026-12-05 体調不良・記録の修正）';
   const $ = (id) => document.getElementById(id);
 
   // ---------- storage ----------
@@ -88,7 +88,9 @@
   const isLesson = (d) => (settings.lessons || []).includes(dkey(d));
   const lessonGoal = (p) => (p.goalL !== undefined ? p.goalL
     : settings.people.indexOf(p) > 0 ? DEFAULT_GOAL.l : p.goalH);
-  const goalOn = (p, d) => (isLesson(d) ? lessonGoal(p) : isOff(d) ? p.goalH : p.goalW) || 0;
+  // 体調不良 (v3.3): settings.sick { 'YYYY-MM-DD': [person ids] } — that day's goal is 0 for them, so the week's goal is smaller too
+  const isSick = (p, d) => ((settings.sick || {})[dkey(d)] || []).includes(p.id);
+  const goalOn = (p, d) => (isSick(p, d) ? 0 : (isLesson(d) ? lessonGoal(p) : isOff(d) ? p.goalH : p.goalW) || 0);
   function dayKind(d) {
     const name = JPCal.holidayName(d);
     const kind = name || (isOff(d) ? '休日' : '平日');
@@ -153,23 +155,30 @@
     return k;
   }
   function weekOf(p, monday, upTo) {
-    let goalAll = 0, goalPast = 0, done = 0;
+    let goalAll = 0, goalPast = 0, done = 0, sick = 0;
     const since = sinceKey();
     for (let i = 0; i < 7; i++) {
       const d = addDays(monday, i);
       if (dkey(d) < since) continue;
+      if (isSick(p, d)) sick++;
       const g = goalOn(p, d) * 60;
       goalAll += g;
       if (d < upTo) goalPast += g;
       done += secondsOn(dkey(d)).get(p.id) || 0;
     }
-    return { goalAll, goalPast, done };
+    return { goalAll, goalPast, done, sick };
   }
   function streak(id) {
     const days = new Set(liveRecords().filter((r) => r.people.includes(id) && secOf(r) > 0).map((r) => r.date));
+    // a sick day (体調不良) neither counts nor breaks the days in a row
+    const p = person(id);
+    const sick = (d) => !!p && isSick(p, d);
     let d = new Date(), n = 0;
     if (!days.has(dkey(d))) d = addDays(d, -1);
-    while (days.has(dkey(d))) { n++; d = addDays(d, -1); }
+    for (let i = 0; i < 400; i++, d = addDays(d, -1)) {
+      if (days.has(dkey(d))) n++;
+      else if (!sick(d)) break;
+    }
     return n;
   }
   function addRecord(rec) {
@@ -186,6 +195,23 @@
     records = records.filter((r) => r.id !== id || pendingAdd < 0);
     save(LS.records, records); save(LS.queue, queue);
     flush();
+  }
+  // who played (v3.3): fixes a session recorded under the wrong person
+  function updateRecord(id, ids) {
+    const rec = records.find((r) => r.id === id);
+    if (!rec) return null;
+    const next = Object.assign({}, rec, { people: ids.slice(), names: namesOf(ids), editedAt: new Date().toISOString() });
+    records = records.map((r) => (r.id === id ? next : r));
+    // not sent yet: send the fixed one instead (unless it is being sent right now)
+    const add = flushing ? null : queue.find((q) => q.action === 'add' && q.record.id === id);
+    if (add) add.record = next;
+    else {
+      queue = queue.filter((q) => !(q.action === 'update' && q.record.id === id));
+      queue.push({ action: 'update', record: next });
+    }
+    save(LS.records, records); save(LS.queue, queue);
+    flush();
+    return next;
   }
   function makeRecord(begin, end, sec, ids, how) {
     const b = new Date(begin), e = new Date(end);
@@ -237,6 +263,14 @@
       return { text: fresh.length || !text ? L.formatPianoYear(year, have.concat(fresh)) : text };
     }, `piano: ${list[0].date}${list.length > 1 ? ` (+${list.length - 1})` : ''}`);
   }
+  // replaces one session (adds it if it is not there)
+  function cloudUpdate(rec) {
+    const year = yearOf(rec);
+    return theStore().update(L.pianoYear(year), (text) => {
+      const have = text ? L.parsePianoYear(text) : [];
+      return { text: L.formatPianoYear(year, have.filter((r) => r.id !== rec.id).concat([rec])) };
+    }, `piano: fix ${rec.date}`);
+  }
   async function cloudDelete(id, date) {
     const st = theStore();
     // the year is known from the date; a delete queued by an older version has none, so look in every year
@@ -277,6 +311,8 @@
             // gone from the repository: drop it here too (until now only the waiting delete hid it)
             records = records.filter((r) => r.id !== q.id);
             save(LS.records, records);
+          } else if (q.action === 'update') {
+            await cloudUpdate(q.record);
           } else {
             await cloudSettings(q.settings);
           }
@@ -316,8 +352,9 @@
     try {
       const j = await cloudGet();
       const pending = queue.filter((q) => q.action === 'add').map((q) => q.record);
+      const fixed = new Map(queue.filter((q) => q.action === 'update').map((q) => [q.record.id, q.record]));
       const ids = new Set(j.records.map((r) => r.id));
-      records = j.records.concat(pending.filter((r) => !ids.has(r.id)));
+      records = j.records.map((r) => fixed.get(r.id) || r).concat(pending.filter((r) => !ids.has(r.id)));
       save(LS.records, records);
       if (j.settings && j.settings.people && (j.settings.updatedAt || 0) > (settings.updatedAt || 0)) {
         settings = Object.assign({}, settings, j.settings, { cloud: settings.cloud });
@@ -338,8 +375,8 @@
   }
   function pushSettings() {
     queue = queue.filter((q) => q.action !== 'settings');
-    const { people, autoMin, sens, since, lessons, updatedAt } = settings;
-    queue.push({ action: 'settings', settings: { people, autoMin, sens, since, lessons: lessons || [], updatedAt } });
+    const { people, autoMin, sens, since, lessons, sick, updatedAt } = settings;
+    queue.push({ action: 'settings', settings: { people, autoMin, sens, since, lessons: lessons || [], sick: sick || {}, updatedAt } });
     save(LS.queue, queue);
     flush();
   }
@@ -366,7 +403,7 @@
   //   pay    [{ id, date, person, yen, at }] — money handed over
   // Changes wait in a queue of operations that is applied on top of the file as it is (several devices may write).
   const ALLOW_PATH = 'piano/allowance.json';
-  const ALLOW_PASS = '123';   // a light lock so the children do not open the parents' screen (the code is public)
+  const PASS = '123';   // a light lock so the children do not open the parents' screens (おこづかい, 記録をなおす; the code is public)
   const DEFAULT_YEN = [100, 200, 300, 400, 500];
   let allowBase = load(LS.allow, null) || {};   // the file as last read or written
   let allowQ = load(LS.allowQ, []);
@@ -400,6 +437,9 @@
         }
       } else if (o.op === 'recalc') {
         s.weeks = JSON.parse(JSON.stringify(o.weeks));
+      } else if (o.op === 'rejudge') {
+        for (const k of Object.keys(s.weeks)) if (k >= o.from) delete s.weeks[k];
+        Object.assign(s.weeks, JSON.parse(JSON.stringify(o.weeks)));
       } else if (o.op === 'pay') {
         if (!s.pay.some((x) => x.id === o.pay.id)) s.pay.push(o.pay);
       } else if (o.op === 'unpay') {
@@ -413,15 +453,18 @@
   function pushAllow(op) { allowQ.push(op); save(LS.allowQ, allowQ); flush(); }
   const yenFor = (table, n) => (n > 0 && table.length ? table[Math.min(n, table.length) - 1] || 0 : 0);
   const weekDone = (w) => (w.goalAll > 0 ? w.done >= w.goalAll : w.done > 0);
+  // the whole week's goal went away with sick days: no money, but the weeks in a row are not broken
+  const weekRest = (w) => w.goalAll === 0 && w.sick > 0 && !w.done;
   function judgeWeek(p, monKey, prevN, table) {
     const mon = parseKey(monKey);
     const w = weekOf(p, mon, addDays(mon, 7));
+    if (weekRest(w)) return { ok: false, rest: true, done: 0, goal: 0, n: prevN, yen: 0 };
     const ok = weekDone(w);
     const n = ok ? prevN + 1 : 0;
     return { ok, done: Math.round(w.done), goal: w.goalAll, n, yen: ok ? yenFor(table, n) : 0 };
   }
   // every finished week of one child since the start: the fixed ones as saved, the others judged now
-  // (fresh: judge them all again from the records with the rules as they are now)
+  // (fresh: judge them all again from the records with the rules as they are now; a Monday key: from that week on)
   function allowWeeks(kid, st, fresh) {
     const rules = allowRules(st), p = person(kid);
     const out = [];
@@ -430,7 +473,8 @@
     let prevN = 0;
     for (let d = mondayOf(parseKey(rules.start)); dkey(d) < thisMon; d = addDays(d, 7)) {
       const k = dkey(d);
-      const saved = !fresh && st.weeks[k] && st.weeks[k][kid];
+      const again = fresh === true || (!!fresh && k >= fresh);
+      const saved = !again && st.weeks[k] && st.weeks[k][kid];
       const e = saved ? Object.assign({}, saved, { settled: true }) : judgeWeek(p, k, prevN, rules.yen);
       e.mon = k;
       prevN = e.n || 0;
@@ -453,18 +497,28 @@
     for (const kid of rules.kids) {
       for (const e of allowWeeks(kid, st)) {
         if (e.settled) continue;
-        (add[e.mon] = add[e.mon] || {})[kid] = { ok: e.ok, done: e.done, goal: e.goal, n: e.n, yen: e.yen };
+        (add[e.mon] = add[e.mon] || {})[kid] = weekEntry(e);
         any = true;
       }
     }
     if (any) pushAllow(st.rules ? { op: 'settle', weeks: add } : { op: 'settle', weeks: add, rules });
   }
-  function recalcWeeks(st) {
+  const weekEntry = (e) => (e.rest ? { ok: false, rest: true, done: 0, goal: 0, n: e.n, yen: 0 } : { ok: e.ok, done: e.done, goal: e.goal, n: e.n, yen: e.yen });
+  // from: only the weeks from that Monday on
+  function recalcWeeks(st, from) {
     const weeks = {};
     for (const kid of allowRules(st).kids) {
-      for (const e of allowWeeks(kid, st, true)) (weeks[e.mon] = weeks[e.mon] || {})[kid] = { ok: e.ok, done: e.done, goal: e.goal, n: e.n, yen: e.yen };
+      for (const e of allowWeeks(kid, st, from || true)) if (!from || e.mon >= from) (weeks[e.mon] = weeks[e.mon] || {})[kid] = weekEntry(e);
     }
     return weeks;
+  }
+  // a record or a sick day of a week that is already fixed was changed: judge that week and the ones after it again
+  function rejudgeFrom(dateKey) {
+    const mon = dkey(mondayOf(parseKey(dateKey)));
+    if (mon >= dkey(mondayOf(new Date()))) return;   // this week is not fixed yet
+    const st = allowState();
+    if (!Object.keys(st.weeks).some((k) => k >= mon)) return;
+    pushAllow({ op: 'rejudge', from: mon, weeks: recalcWeeks(st, mon) });
   }
 
   // home: what each child has, and what this week can bring
@@ -484,6 +538,7 @@
       const next = yenFor(rules.yen, s.n + 1);
       let line;
       if (mon < startMon) line = `${md(startMon)}（月）の週から はじまります`;
+      else if (weekRest(weekOf(p, mon, addDays(mon, 7)))) line = '今週は 体調不良でお休み（れんぞくは そのまま）';
       else if (weekDone(w)) line = `今週の目標たっせい！ 来週の月曜に +${yen(next)}`;
       else if (w.goalAll > 0) line = `今週の目標まで あと${fmtSec(w.goalAll - w.done)}・たっせいで +${yen(next)}`;
       else line = `今週 ピアノを弾くと +${yen(next)}`;
@@ -502,10 +557,10 @@
     const rows = allowWeeks(kid, st).map((e) => {
       const d = parseKey(e.mon);
       let note = '';
-      if (editable && e.settled && p && judgeWeek(p, e.mon, 0, []).ok !== e.ok) note = '（記録が変わっています）';
+      if (editable && e.settled && p && !e.rest && judgeWeek(p, e.mon, 0, []).ok !== e.ok) note = '（記録が変わっています）';
       return { key: `${e.mon} 0`, el: h('div', { class: 'yrow' },
         h('span', { class: 'num', text: `${md(d)}〜${md(addDays(d, 6))}` }),
-        h('span', { class: 'ywhat num' }, e.ok ? `たっせい（${e.n}週れんぞく）` : `とどかず（${fmtSec(e.done)} / ${fmtMin(Math.round((e.goal || 0) / 60))}）`,
+        h('span', { class: 'ywhat num' }, e.rest ? '体調不良でお休み' : e.ok ? `たっせい（${e.n}週れんぞく）` : `とどかず（${fmtSec(e.done)} / ${fmtMin(Math.round((e.goal || 0) / 60))}）`,
           e.settled ? '' : h('span', { class: 'ynote', text: '（まだ決まっていません）' }),
           note ? h('span', { class: 'ynote', text: note }) : ''),
         h('b', { class: 'num' + (e.yen ? ' plus' : ''), text: e.yen ? `+${yen(e.yen)}` : '0円' })) };
@@ -560,7 +615,7 @@
   }
   $('allowLock').addEventListener('submit', (e) => {
     e.preventDefault();
-    if ($('allowPass').value.trim() !== ALLOW_PASS) { $('allowPassInfo').textContent = 'パスワードがちがいます'; return; }
+    if ($('allowPass').value.trim() !== PASS) { $('allowPassInfo').textContent = 'パスワードがちがいます'; return; }
     $('allowLock').hidden = true;
     $('allowAdmin').hidden = false;
     draft = JSON.parse(JSON.stringify(allowRules()));
@@ -706,7 +761,7 @@
       h('span', { class: 'ring', style: { '--pct': pct } }, h('span', { class: 'face', text: (p.name || '？').slice(0, 1) })),
       h('span', { class: 'name', text: p.name || '？' }),
       h('span', { class: 'today' }, h('b', { class: 'num', text: fmtSec(sec) })),
-      h('span', { class: 'goalline', text: goal ? (sec >= goal * 60 ? '今日の目標 たっせい' : `今日の目標 ${goal}分`) : '' }),
+      h('span', { class: 'goalline' + (isSick(p, now) ? ' sick' : ''), text: isSick(p, now) ? '今日は お休み（体調不良）' : goal ? (sec >= goal * 60 ? '今日の目標 たっせい' : `今日の目標 ${goal}分`) : '' }),
       h('span', { class: 'streak', text: st >= 2 ? `${st}日れんぞく` : '' }));
     }));
     renderAlert(now);
@@ -780,7 +835,8 @@
       return h('div', { class: 'day' + (isToday ? ' today' : '') + (isOff(x.d) ? ' off' : '') + (les ? ' lesson' : '') + (future ? ' future' : ''), title: dayKind(x.d) },
         h('div', { class: 'bars' }, settings.people.map((p) => {
           const v = x.m.get(p.id) || 0;
-          return h('span', { class: 'bar' + (v ? '' : ' zero'), title: `${p.name} ${fmtSec(v)}`, style: { '--c': colorOf(p), height: `${(v / max * 100).toFixed(1)}%` } });
+          const sick = isSick(p, x.d);
+          return h('span', { class: 'bar' + (v ? '' : ' zero') + (sick ? ' sick' : ''), title: `${p.name} ${fmtSec(v)}${sick ? '（体調不良でお休み）' : ''}`, style: { '--c': colorOf(p), height: `${(v / max * 100).toFixed(1)}%` } });
         })),
         h('div', { class: 'dl' }, isToday ? '今日' : WD[x.d.getDay()], h('br'), `${x.d.getDate()}`,
           les ? h('span', { class: 'les', text: 'レッスン' }) : null));
@@ -802,39 +858,92 @@
       $('hist').replaceChildren(h('div', { class: 'empty', text: 'まだ記録がありません。名前をえらんで「れんしゅうスタート」を押してね。' }));
       return;
     }
-    $('hist').replaceChildren(...list.map((r) => {
-      const del = h('button', { class: 'del', type: 'button', text: '消す' });
-      del.addEventListener('click', () => {
-        if (!del.classList.contains('sure')) {
-          del.classList.add('sure'); del.textContent = '本当に消す';
-          setTimeout(() => { del.classList.remove('sure'); del.textContent = '消す'; }, 4000);
-          return;
-        }
-        removeRecord(r.id); renderHome(); toast('記録を消しました');
-      });
-      const who = r.people.length ? r.people.map((id) => chip(id, r.names)) : [h('span', { class: 'chip', text: r.names })];
-      return h('div', { class: 'hrow' },
-        h('div', null, h('div', { class: 'when num', text: `${fmtDate(r.date)} ${r.start}${r.how === '手で追加' ? '（手で追加）' : ''}` }), h('div', { class: 'who' }, who)),
-        h('div', { class: 'min num', text: fmtSec(secOf(r)) }),
-        del);
-    }));
+    $('hist').replaceChildren(...list.map((r) => histRow(r)));
+  }
+  function histRow(r, ...tail) {
+    const who = r.people.length ? r.people.map((id) => chip(id, r.names)) : [h('span', { class: 'chip', text: r.names })];
+    return h('div', { class: 'hrow' },
+      h('div', null, h('div', { class: 'when num', text: `${fmtDate(r.date)} ${r.start}${r.how === '手で追加' ? '（手で追加）' : ''}${r.editedAt ? '（なおした）' : ''}` }), h('div', { class: 'who' }, who)),
+      h('div', { class: 'min num', text: fmtSec(secOf(r)) }),
+      ...tail);
   }
 
-  // manual entry
+  // ---------- 記録をなおす (v3.3, password): sick days, sessions added by hand, who played, delete ----------
+  const fdlg = $('fixDlg');
+  const peopleToggles = (sel, onToggle) => settings.people.map((p) => h('button', {
+    type: 'button', class: 'chip', 'aria-pressed': sel.has(p.id) ? 'true' : 'false',
+    style: { '--c': colorOf(p), border: sel.has(p.id) ? '2px solid var(--c)' : '2px solid transparent', padding: '4px 12px 4px 10px', opacity: sel.has(p.id) ? '1' : '.6' },
+    onclick: () => onToggle(p.id),
+    text: p.name || '？',
+  }));
+  function openFix() {
+    $('fixPass').value = '';
+    $('fixPassInfo').textContent = '';
+    $('fixLock').hidden = false;
+    $('fixAdmin').hidden = true;
+    if (fdlg.showModal) fdlg.showModal(); else fdlg.setAttribute('open', '');
+    setTimeout(() => $('fixPass').focus(), 50);
+  }
+  function closeFix() {
+    editing = null;
+    if (fdlg.close) fdlg.close(); else fdlg.removeAttribute('open');
+    renderHome();
+    refreshCloud(true);
+  }
+  $('fixLock').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if ($('fixPass').value.trim() !== PASS) { $('fixPassInfo').textContent = 'パスワードがちがいます'; return; }
+    $('fixLock').hidden = true;
+    $('fixAdmin').hidden = false;
+    $('sickDate').value = dkey(new Date());
+    $('manualDate').value = dkey(new Date()); $('manualMin').value = '';
+    manualSel.clear(); selected.forEach((id) => manualSel.add(id));
+    renderFix();
+  });
+  $('openFix').addEventListener('click', openFix);
+  $('closeFix').addEventListener('click', closeFix);
+  fdlg.addEventListener('cancel', (e) => { e.preventDefault(); closeFix(); });
+  function renderFix() { renderSick(); renderManual(); renderFixHist(); }
+
+  // 体調不良: tapping a name for the chosen day turns it on or off at once
+  function setSick(date, id, on) {
+    const sick = Object.assign({}, settings.sick || {});
+    const set = new Set(sick[date] || []);
+    if (on) set.add(id); else set.delete(id);
+    const ids = settings.people.map((p) => p.id).filter((x) => set.has(x));
+    if (ids.length) sick[date] = ids; else delete sick[date];
+    settings.sick = sick;
+    settings.updatedAt = Date.now();
+    save(LS.settings, settings);
+    if (validCode(settings.cloud)) pushSettings();
+    rejudgeFrom(date);
+    renderFix(); renderHome();
+  }
+  function renderSick() {
+    const date = $('sickDate').value;
+    const ok = /^\d{4}-\d{2}-\d{2}$/.test(date);
+    const on = new Set(ok ? (settings.sick || {})[date] || [] : []);
+    $('sickWho').replaceChildren(...(ok ? peopleToggles(on, (id) => {
+      const was = on.has(id);
+      setSick(date, id, !was);
+      toast(was ? 'お休みを取り消しました' : `${fmtDate(date)}を お休みにしました`);
+    }) : []));
+    // the days marked so far (from 8 weeks ago)
+    const from = dkey(addDays(new Date(), -56));
+    const days = Object.keys(settings.sick || {}).filter((k) => k >= from).sort().reverse();
+    $('sickList').replaceChildren(...(days.length ? days.map((k) => h('div', { class: 'yrow' },
+      h('span', { class: 'num', text: fmtDate(k) }),
+      h('span', { class: 'ywhat' }, settings.sick[k].map((id) => chip(id))),
+      h('span'),
+      h('button', { class: 'del', type: 'button', text: 'えらぶ', onclick: () => { $('sickDate').value = k; renderSick(); } }))) : [h('div', { class: 'empty', text: 'まだありません' })]));
+  }
+  $('sickDate').addEventListener('change', renderSick);
+
+  // manual entry (forgot to press start, practiced somewhere else …)
   const manualSel = new Set();
   function renderManual() {
-    $('manualWho').replaceChildren(...settings.people.map((p) => h('button', {
-      type: 'button', class: 'chip', 'aria-pressed': manualSel.has(p.id) ? 'true' : 'false',
-      style: { '--c': colorOf(p), border: manualSel.has(p.id) ? '2px solid var(--c)' : '2px solid transparent', padding: '4px 12px 4px 10px' },
-      onclick: () => { manualSel.has(p.id) ? manualSel.delete(p.id) : manualSel.add(p.id); renderManual(); },
-      text: p.name || '？',
-    })));
+    $('manualWho').replaceChildren(...peopleToggles(manualSel, (id) => { manualSel.has(id) ? manualSel.delete(id) : manualSel.add(id); renderManual(); }));
   }
-  $('addManual').addEventListener('click', () => {
-    const f = $('manual');
-    f.hidden = !f.hidden;
-    if (!f.hidden) { $('manualDate').value = dkey(new Date()); $('manualMin').value = ''; manualSel.clear(); selected.forEach((id) => manualSel.add(id)); renderManual(); }
-  });
   $('manual').addEventListener('submit', (e) => {
     e.preventDefault();
     const min = Math.round(Number($('manualMin').value));
@@ -844,10 +953,50 @@
     if (!(min > 0 && min <= 600) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { toast('日付と分を入れてください'); return; }
     const rec = { id: newId(), date, start: '', end: '', min, sec: min * 60, people: ids, names: namesOf(ids), how: '手で追加', savedAt: new Date().toISOString() };
     addRecord(rec);
-    $('manual').hidden = true;
-    renderHome();
+    rejudgeFrom(date);
+    $('manualMin').value = '';
+    renderFix(); renderHome();
     toast(`${rec.names} ${min}分 を追加しました`);
   });
+
+  // the sessions: change who played, or delete
+  let editing = null;   // { id, sel: Set }
+  function renderFixHist() {
+    const list = liveRecords().slice().sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start)).slice(0, 40);
+    if (!list.length) { $('fixHist').replaceChildren(h('div', { class: 'empty', text: 'まだ記録がありません' })); return; }
+    $('fixHist').replaceChildren(...list.map((r) => {
+      if (editing && editing.id === r.id) {
+        const sel = editing.sel;
+        return h('div', { class: 'hrow fixing' },
+          h('div', null, h('div', { class: 'when num', text: `${fmtDate(r.date)} ${r.start}・${fmtSec(secOf(r))}` }),
+            h('div', { class: 'small', text: 'だれの記録？（連弾は ぜんいん）' }),
+            h('div', { class: 'row', style: { 'margin-top': '4px' } }, peopleToggles(sel, (id) => { sel.has(id) ? sel.delete(id) : sel.add(id); renderFixHist(); }))),
+          h('div', { class: 'fixbtns' },
+            h('button', { class: 'ok', type: 'button', text: '保存', onclick: () => {
+              const ids = settings.people.map((p) => p.id).filter((id) => sel.has(id));
+              if (!ids.length) { toast('だれの記録か えらんでください'); return; }
+              editing = null;
+              const next = updateRecord(r.id, ids);
+              if (next) { rejudgeFrom(r.date); toast(`${next.names}の記録に なおしました`); }
+              renderFixHist(); renderHome();
+            } }),
+            h('button', { class: 'del', type: 'button', text: 'やめる', onclick: () => { editing = null; renderFixHist(); } })));
+      }
+      const del = h('button', { class: 'del', type: 'button', text: '消す' });
+      del.addEventListener('click', () => {
+        if (!del.classList.contains('sure')) {
+          del.classList.add('sure'); del.textContent = '本当に消す';
+          setTimeout(() => { del.classList.remove('sure'); del.textContent = '消す'; }, 4000);
+          return;
+        }
+        removeRecord(r.id); rejudgeFrom(r.date);
+        renderFixHist(); renderHome(); toast('記録を消しました');
+      });
+      return histRow(r, h('div', { class: 'fixbtns' },
+        h('button', { class: 'ghost slim', type: 'button', text: '人をなおす', onclick: () => { editing = { id: r.id, sel: new Set(r.people) }; renderFixHist(); } }),
+        del));
+    }));
+  }
 
   // ---------- microphone ----------
   let audio = null;
@@ -1156,14 +1305,24 @@
     }
     renderPill();
   }
+  // the top bar always says whether practice is being timed: green 「れんしゅう中 12:34」, or orange
+  // 「スタートしていません」 on the score and on the home screen (2026-12-05: often noticed only after 10 minutes of playing)
   function renderPill() {
-    const show = !!sess && view === 'score';
-    $('pill').hidden = !show;
-    if (show) $('pillText').textContent = `れんしゅう中 ${fmtClock(Date.now() - sess.start)}`;
+    const pill = $('pill');
+    const idle = !sess && (view === 'score' || !$('home').hidden);
+    const show = (!!sess && view === 'score') || idle;
+    pill.hidden = !show;
+    pill.classList.toggle('idle', idle);
+    if (!show) return;
+    const narrow = window.innerWidth < 420;   // iPad Split View: keep the tabs readable
+    $('pillText').textContent = sess ? `${narrow ? '' : 'れんしゅう中 '}${fmtClock(Date.now() - sess.start)}` : (narrow ? 'スタート前' : 'スタートしていません');
   }
   $('tabLog').addEventListener('click', () => setView('log'));
   $('tabScore').addEventListener('click', () => setView('score'));
-  $('pill').addEventListener('click', () => setView('log'));
+  $('pill').addEventListener('click', () => {
+    setView('log');
+    if (!sess && !$('home').hidden) $('start').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
   window.addEventListener('message', (e) => {
     if (e.origin !== location.origin || !e.data || e.data.type !== 'player-sound') return;
     const on = !!e.data.on;
@@ -1240,7 +1399,7 @@
   // what the settings were when the dialog opened: only a real change is sent to the repository,
   // so that connecting a new device does not put its default names over the family's
   let settingsSnap = '';
-  const settingsText = () => JSON.stringify([settings.people, settings.autoMin, settings.sens, settings.lessons || []]);
+  const settingsText = () => JSON.stringify([settings.people, settings.autoMin, settings.sens, settings.lessons || [], settings.sick || {}]);
   function openSettings(welcome) {
     settingsSnap = settingsText();
     $('welcome').hidden = !welcome;

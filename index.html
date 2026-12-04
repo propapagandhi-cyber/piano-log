@@ -89,6 +89,7 @@ header .date { color: var(--muted); font-size: 14px; }
 .person .today { font-size: 13px; color: var(--muted); }
 .person .today b { color: var(--ink); font-size: 15px; white-space: nowrap; }
 .person .goalline { font-size: 11px; color: var(--muted); line-height: 1.3; text-align: center; }
+.person .goalline.sick { color: var(--p4); font-weight: 700; }
 .person .streak { font-size: 12px; color: var(--c); font-weight: 700; min-height: 1.2em; }
 
 /* weekly shortfall */
@@ -121,6 +122,7 @@ header .date { color: var(--muted); font-size: 14px; }
 .bars { display: flex; gap: 2px; align-items: flex-end; height: 112px; width: 100%; justify-content: center; }
 .bar { width: 9px; max-width: 30%; border-radius: 4px 4px 2px 2px; background: var(--c); min-height: 0; }
 .bar.zero { height: 3px !important; background: var(--soft); }
+.bar.sick.zero { height: 10px !important; background: repeating-linear-gradient(135deg, var(--c) 0 2px, transparent 2px 4px); opacity: .55; }
 .day .dl { font-size: 12px; color: var(--muted); line-height: 1.2; text-align: center; }
 .day.off .dl { color: var(--p3); }
 .day.future { opacity: .45; }
@@ -215,12 +217,17 @@ input[type=text], input[type=url], input[type=number], input[type=date], select,
 .nav { position: fixed; top: 0; left: 0; right: 0; z-index: 30; background: var(--surface); border-bottom: 1px solid var(--line);
   padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px)); }
 .nav-in { height: calc(var(--navh) - 1px); display: flex; align-items: center; gap: 10px; }
-.tabs { display: flex; background: var(--soft); border-radius: 12px; padding: 3px; gap: 2px; }
+.tabs { display: flex; flex: none; background: var(--soft); border-radius: 12px; padding: 3px; gap: 2px; }
+.tabs button { white-space: nowrap; }
+@media (max-width: 419px) { .tabs button { padding: 6px 12px !important; } }
 .tabs button { border: 0; background: none; border-radius: 9px; padding: 6px 18px; font-weight: 800; font-size: 15px; color: var(--muted); }
 .tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / .14); }
 .pill { margin-left: auto; border: 0; border-radius: 999px; padding: 6px 12px; background: color-mix(in srgb, var(--good) 18%, var(--surface));
   color: var(--ink); font-weight: 800; font-size: 14px; display: inline-flex; gap: 7px; align-items: center; white-space: nowrap; }
 .pill i { width: 9px; height: 9px; border-radius: 50%; background: var(--good); }
+.pill.idle { background: color-mix(in srgb, var(--warn) 16%, var(--surface)); color: var(--warn); }
+.pill.idle i { background: var(--warn); animation: blink 1.6s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: .2; } }
 #scoreView { position: fixed; left: 0; right: 0; bottom: 0; top: calc(env(safe-area-inset-top, 0px) + var(--navh)); z-index: 10;
   background: var(--score-bar); padding-bottom: env(safe-area-inset-bottom, 0px); }
 #scoreView iframe { width: 100%; height: 100%; border: 0; display: block; }
@@ -246,6 +253,10 @@ body.score .wrap { display: none; }
 .yrow .plus { color: var(--good); }
 .yrow .minus { color: var(--warn); }
 .yrow .del { grid-column: 4; }
+.yrow .ywhat .chip { margin-right: 4px; }
+.fixbtns { display: flex; gap: 4px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.ghost.slim { padding: 5px 10px; font-size: 13px; border-radius: 10px; }
+.hrow.fixing { grid-template-columns: 1fr auto; }
 .yenrow { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); font-weight: 700; }
 .yenrow .yl { flex: 0 0 9em; }
 .yenrow input { flex: 0 1 130px; }
@@ -303,15 +314,7 @@ body.score .wrap { display: none; }
     </section>
 
     <section class="panel">
-      <h2>きろく <button class="linkish" id="addManual">手で追加</button></h2>
-      <form id="manual" class="field" hidden>
-        <div class="row" id="manualWho"></div>
-        <div class="row">
-          <input type="date" id="manualDate" style="flex:1 1 150px" aria-label="日付">
-          <input type="number" id="manualMin" min="1" max="600" placeholder="分" style="flex:0 1 90px" aria-label="分">
-          <button class="ok" type="submit">追加</button>
-        </div>
-      </form>
+      <h2>きろく <button class="linkish" id="openFix">なおす（おとなの人）</button></h2>
       <div class="hist" id="hist"></div>
     </section>
     <p class="sync" id="sync"></p>
@@ -445,6 +448,46 @@ body.score .wrap { display: none; }
         <p class="small">決まったあとで記録を手で追加したり消したりしたときや、目標・金額を前の週から変えたいときに使います。今の記録・目標・金額で、はじめの週から全部計算しなおします（支払いの記録はそのままです）。</p>
         <div class="row"><button class="ghost" id="allowRecalc" type="button">計算しなおす</button></div>
         <span class="small" id="allowRecalcInfo"></span>
+      </section>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="fixDlg">
+  <div class="dlg">
+    <div class="dlg-head"><h2>記録をなおす</h2><button class="ok" id="closeFix">とじる</button></div>
+    <form id="fixLock" class="panel field">
+      <p class="small">おとなの人だけが使う画面です。</p>
+      <label class="field"><span>パスワード</span>
+        <input type="password" id="fixPass" inputmode="numeric" autocomplete="off" style="max-width:200px"></label>
+      <div class="row"><button class="ok" type="submit">ひらく</button><span class="small" id="fixPassInfo"></span></div>
+    </form>
+    <div id="fixAdmin" class="field" style="gap:16px" hidden>
+      <section class="panel field">
+        <h2>体調不良でお休み</h2>
+        <p class="small">日付をえらんで、お休みする人をタップします。その人のその日の目標は 0分になり、週の目標（おこづかいの週も）にも数えません。もう一度タップすると取り消します。</p>
+        <input type="date" id="sickDate" style="max-width:220px" aria-label="お休みの日">
+        <div class="row" id="sickWho"></div>
+        <div class="ylist" id="sickList"></div>
+      </section>
+
+      <section class="panel field">
+        <h2>手で追加</h2>
+        <p class="small">スタートを押しわすれたときや、ほかの場所で練習したときに。</p>
+        <form id="manual" class="field">
+          <div class="row" id="manualWho"></div>
+          <div class="row">
+            <input type="date" id="manualDate" style="flex:1 1 150px" aria-label="日付">
+            <input type="number" id="manualMin" min="1" max="600" placeholder="分" style="flex:0 1 90px" aria-label="分">
+            <button class="ok" type="submit">追加</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel field">
+        <h2>きろく</h2>
+        <p class="small">ちがう人で記録したときは「人をなおす」で、だれの記録かを変えられます。</p>
+        <div class="hist" id="fixHist"></div>
       </section>
     </div>
   </div>
