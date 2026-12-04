@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const VERSION = '3.3（2026-12-05 体調不良・記録の修正）';
+  const VERSION = '3.4（2026-12-05 前の週を見る）';
   const $ = (id) => document.getElementById(id);
 
   // ---------- storage ----------
@@ -818,17 +818,34 @@
     s.append(p);
     return s;
   }
+  // v3.4: the chart can go back to earlier weeks (weekBack = how many weeks before this one; the きろく list follows it)
+  let weekBack = 0;
+  const firstMonday = () => mondayOf(parseKey(sinceKey()));
+  function shownMonday() {
+    const now = new Date();
+    const mon = addDays(mondayOf(now), -7 * weekBack);
+    const first = firstMonday();
+    if (mon < first) { weekBack = Math.max(0, Math.round((mondayOf(now) - first) / 864e5 / 7)); return first; }
+    return mon;
+  }
+  function goWeek(n) { weekBack = Math.max(0, n); renderWeek(); renderHist(); }
   function renderWeek() {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const mon = mondayOf(today);
+    const mon = shownMonday();
+    const past = weekBack > 0;
+    $('weekTitle').textContent = !past ? '今週' : weekBack === 1 ? '先週' : `${weekBack}週間まえ`;
+    $('weekPrev').disabled = mon <= firstMonday();
+    $('weekNext').disabled = !past;
+    $('weekNow').hidden = weekBack < 2;
     const days = [];
     for (let i = 0; i < 7; i++) { const d = addDays(mon, i); days.push({ d, k: dkey(d), m: secondsOn(dkey(d)) }); }
     let max = 600;
     for (const p of settings.people) max = Math.max(max, (p.goalW || 0) * 60, (p.goalH || 0) * 60);
     for (const x of days) for (const v of x.m.values()) max = Math.max(max, v);
     const l = days[6].d;
-    $('weekRange').textContent = `${mon.getMonth() + 1}/${mon.getDate()}（月）〜${l.getMonth() + 1}/${l.getDate()}（日）`;
+    $('weekRange').textContent = `${md(mon)}（月）〜${md(l)}（日）`;
+    $('weekRange').dataset.short = `${md(mon)}〜${md(l)}`;
     $('week').replaceChildren(...days.map((x) => {
       const isToday = x.k === dkey(today), future = x.d > today;
       const les = isLesson(x.d);
@@ -841,19 +858,31 @@
         h('div', { class: 'dl' }, isToday ? '今日' : WD[x.d.getDay()], h('br'), `${x.d.getDate()}`,
           les ? h('span', { class: 'les', text: 'レッスン' }) : null));
     }));
+    // the month total: this month, or for an earlier week the month its Sunday is in
+    const mDay = past ? l : today;
     const month = new Map();
-    const mPrefix = dkey(today).slice(0, 7);
+    const mPrefix = dkey(mDay).slice(0, 7);
     for (const r of liveRecords()) if (r.date.startsWith(mPrefix)) for (const id of r.people) month.set(id, (month.get(id) || 0) + secOf(r));
     $('legend').replaceChildren(...settings.people.map((p) => {
-      const w = weekOf(p, mon, today);
+      const w = weekOf(p, mon, past ? addDays(mon, 7) : today);
+      const ok = past && (w.goalAll > 0 ? w.done >= w.goalAll : false);
       return h('div', { class: 'lrow', style: { '--c': colorOf(p) } },
         h('i'), h('span', { class: 'lname', text: p.name || '？' }),
-        h('span', { class: 'num' }, h('b', { text: fmtSec(w.done) }), w.goalAll ? ` / ${fmtMin(Math.round(w.goalAll / 60))}` : ''),
-        h('span', { class: 'lmonth num', text: `${today.getMonth() + 1}月 ${fmtSec(month.get(p.id) || 0)}` }));
+        h('span', { class: 'num' }, h('b', { text: fmtSec(w.done) }), w.goalAll ? ` / ${fmtMin(Math.round(w.goalAll / 60))}` : '',
+          ok ? h('span', { class: 'lok', text: 'たっせい' }) : null),
+        h('span', { class: 'lmonth num', text: `${mDay.getMonth() + 1}月 ${fmtSec(month.get(p.id) || 0)}` }));
     }));
   }
   function renderHist() {
-    const list = liveRecords().slice().sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start)).slice(0, 30);
+    const all = liveRecords().slice().sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start));
+    // an earlier week in the chart: that week's sessions; this week: the latest 30
+    let list = all.slice(0, 30);
+    if (weekBack > 0) {
+      const mon = shownMonday(), a = dkey(mon), b = dkey(addDays(mon, 6));
+      list = all.filter((r) => r.date >= a && r.date <= b);
+      $('histTitle').textContent = `きろく（${md(mon)}〜${md(addDays(mon, 6))}）`;
+      if (!list.length) { $('hist').replaceChildren(h('div', { class: 'empty', text: 'この週の記録はありません' })); return; }
+    } else $('histTitle').textContent = 'きろく';
     if (!list.length) {
       $('hist').replaceChildren(h('div', { class: 'empty', text: 'まだ記録がありません。名前をえらんで「れんしゅうスタート」を押してね。' }));
       return;
@@ -1240,7 +1269,10 @@
         st >= 2 ? h('div', { class: 'small', text: `${st}日れんぞく` }) : '');
     }));
   }
-  function backHome() { show('home'); renderHome(); refreshCloud(true); }
+  function backHome() { weekBack = 0; show('home'); renderHome(); refreshCloud(true); }
+  $('weekPrev').onclick = () => goWeek(weekBack + 1);
+  $('weekNext').onclick = () => goWeek(weekBack - 1);
+  $('weekNow').onclick = () => goWeek(0);
 
   // UI loop
   function tick() {

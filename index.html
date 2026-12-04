@@ -137,6 +137,19 @@ header .date { color: var(--muted); font-size: 14px; }
 .lrow .lname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
 .lrow b { font-weight: 800; }
 .lrow .lmonth { grid-column: 3; color: var(--muted); font-size: 12px; }
+.lrow .lok { color: var(--c); font-weight: 800; margin-left: 4px; white-space: nowrap; display: inline-block; }
+/* week chart: back to earlier weeks (v3.4) */
+.panel h2 .ptitle { font-size: inherit; color: inherit; font-weight: inherit; }
+.panel h2 .wnav { display: inline-flex; align-items: center; gap: 2px; }
+.wbtn { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; width: 36px; height: 32px; font-size: 22px; line-height: 1; font-weight: 800; color: var(--ink); padding: 0 0 3px; }
+.wbtn:disabled { opacity: .25; cursor: default; }
+.wnav #weekRange { padding: 0 6px; white-space: nowrap; }
+.panel h2 .ptitle { white-space: nowrap; }
+@media (max-width: 420px) {   /* iPad Split View: no weekdays in the range */
+  .wnav #weekRange { font-size: 0; }
+  .wnav #weekRange::after { content: attr(data-short); font-size: 13px; }
+}
+.wback { display: block; margin: 8px 0 0 auto; }
 
 /* history */
 .hist { display: flex; flex-direction: column; }
@@ -302,9 +315,11 @@ body.score .wrap { display: none; }
     <p class="hint">ピアノの音が <span id="autoMinHint">5</span>分 聞こえないと、自動で終わります</p>
 
     <section class="panel">
-      <h2>この1週間 <span id="weekRange"></span></h2>
+      <h2><span class="ptitle" id="weekTitle">今週</span>
+        <span class="wnav"><button class="wbtn" type="button" id="weekPrev" aria-label="前の週">‹</button><span class="num" id="weekRange"></span><button class="wbtn" type="button" id="weekNext" aria-label="次の週">›</button></span></h2>
       <div class="week" id="week"></div>
       <div class="legend" id="legend"></div>
+      <button class="linkish wback" type="button" id="weekNow" hidden>今週にもどる</button>
     </section>
 
     <section class="panel" id="allowPanel" hidden>
@@ -314,7 +329,7 @@ body.score .wrap { display: none; }
     </section>
 
     <section class="panel">
-      <h2>きろく <button class="linkish" id="openFix">なおす（おとなの人）</button></h2>
+      <h2><span class="ptitle" id="histTitle">きろく</span> <button class="linkish" id="openFix">なおす（おとなの人）</button></h2>
       <div class="hist" id="hist"></div>
     </section>
     <p class="sync" id="sync"></p>
