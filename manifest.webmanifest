@@ -1,6 +1,6 @@
 {
-  "name": "ピアノれんしゅう記録",
-  "short_name": "れんしゅう",
+  "name": "ピアノ練習記録",
+  "short_name": "練習",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

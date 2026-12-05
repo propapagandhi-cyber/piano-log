@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const VERSION = '3.4（2026-12-05 前の週を見る）';
+  const VERSION = '3.5（2026-12-05 残金・漢字）';
   const $ = (id) => document.getElementById(id);
 
   // ---------- storage ----------
@@ -319,7 +319,7 @@
           queue = queue.filter((x) => !sent.includes(x));
           save(LS.queue, queue);
         }
-        // おこづかい: the waiting changes are applied on top of the file as it is now
+        // お小遣い: the waiting changes are applied on top of the file as it is now
         while (allowQ.length) {
           const ops = allowQ.slice();
           const r = await theStore().update(ALLOW_PATH, (text) => {
@@ -387,23 +387,23 @@
     const codeTrouble = syncState === 'offline' && ['auth', 'forbidden', 'notfound'].includes(syncKind);
     if (syncState === 'local') el.textContent = '記録はこの端末の中だけに保存しています（設定で保存先につなげられます）';
     else if (codeTrouble) el.textContent = `保存先につながりません（接続コードの期限切れかもしれません）。設定の「記録の保存先」を見てください${pend ? `（送れていない記録 ${pend}件）` : ''}`;
-    else if (syncState === 'offline') el.textContent = pend ? `まだ送れていない記録が ${pend}件あります。ネットにつながったら送ります` : '保存先につながりません。あとでもう一度ためします';
-    else if (syncState === 'ok') el.textContent = '保存ずみ';
+    else if (syncState === 'offline') el.textContent = pend ? `まだ送れていない記録が ${pend}件あります。ネットにつながったら送ります` : '保存先につながりません。後でもう一度試します';
+    else if (syncState === 'ok') el.textContent = '保存済み';
     else el.textContent = '保存先を確認しています…';
   }
 
-  // ---------- おこづかい ----------
+  // ---------- お小遣い ----------
   // A child who reaches the week's goal (Monday–Sunday, the same goal as the weekly check) gets money for that week,
   // more for each week in a row: yen[0] for the 1st week, yen[1] for the 2nd … and the last amount from then on.
   // A week that misses the goal gives nothing and the count starts again (2026-11-28, the user's rules).
   // piano/allowance.json in the data repository holds
   //   rules  { kids: [person ids], start: Monday 'YYYY-MM-DD', yen: [...], updatedAt }
   //   weeks  { Monday: { person: { ok, done, goal (seconds), n (weeks in a row), yen } } } — fixed once the week is over,
-  //          so later changes of goals or amounts do not change money already earned (「計算しなおす」 does)
+  //          so later changes of goals or amounts do not change money already earned (「計算し直す」 does)
   //   pay    [{ id, date, person, yen, at }] — money handed over
   // Changes wait in a queue of operations that is applied on top of the file as it is (several devices may write).
   const ALLOW_PATH = 'piano/allowance.json';
-  const PASS = '123';   // a light lock so the children do not open the parents' screens (おこづかい, 記録をなおす; the code is public)
+  const PASS = '123';   // a light lock so the children do not open the parents' screens (お小遣い, 記録を直す; the code is public)
   const DEFAULT_YEN = [100, 200, 300, 400, 500];
   let allowBase = load(LS.allow, null) || {};   // the file as last read or written
   let allowQ = load(LS.allowQ, []);
@@ -537,17 +537,17 @@
       const w = weekOf(p, mon, today);
       const next = yenFor(rules.yen, s.n + 1);
       let line;
-      if (mon < startMon) line = `${md(startMon)}（月）の週から はじまります`;
-      else if (weekRest(weekOf(p, mon, addDays(mon, 7)))) line = '今週は 体調不良でお休み（れんぞくは そのまま）';
-      else if (weekDone(w)) line = `今週の目標たっせい！ 来週の月曜に +${yen(next)}`;
-      else if (w.goalAll > 0) line = `今週の目標まで あと${fmtSec(w.goalAll - w.done)}・たっせいで +${yen(next)}`;
+      if (mon < startMon) line = `${md(startMon)}（月）の週から 始まります`;
+      else if (weekRest(weekOf(p, mon, addDays(mon, 7)))) line = '今週は 体調不良でお休み（連続は そのまま）';
+      else if (weekDone(w)) line = `今週の目標達成！ 来週の月曜に +${yen(next)}`;
+      else if (w.goalAll > 0) line = `今週の目標まで あと${fmtSec(w.goalAll - w.done)}・達成で +${yen(next)}`;
       else line = `今週 ピアノを弾くと +${yen(next)}`;
       return h('div', { class: 'akid', style: { '--c': colorOf(p) } },
         h('div', { class: 'atop' }, chip(p.id),
-          h('span', { class: 'abal' }, 'もらえるお金 ', h('b', { class: 'num', text: yen(s.left) }))),
-        s.n >= 1 ? h('div', { class: 'astreak', text: `いま ${s.n}週れんぞく たっせい中！` }) : '',
+          h('span', { class: 'abal' }, '残金 ', h('b', { class: 'num', text: yen(s.left) }))),
+        s.n >= 1 ? h('div', { class: 'astreak', text: `今 ${s.n}週連続達成中！` }) : '',
         h('div', { class: 'anext num', text: line }),
-        h('div', { class: 'small num', text: `これまでの合計 ${yen(s.earned)}・わたしずみ ${yen(s.paid)}` }));
+        h('div', { class: 'small num', text: `これまでの合計 ${yen(s.earned)}・渡し済み ${yen(s.paid)}` }));
     }));
     if ($('allowMore').open) renderAllowHist();
   }
@@ -560,7 +560,7 @@
       if (editable && e.settled && p && !e.rest && judgeWeek(p, e.mon, 0, []).ok !== e.ok) note = '（記録が変わっています）';
       return { key: `${e.mon} 0`, el: h('div', { class: 'yrow' },
         h('span', { class: 'num', text: `${md(d)}〜${md(addDays(d, 6))}` }),
-        h('span', { class: 'ywhat num' }, e.rest ? '体調不良でお休み' : e.ok ? `たっせい（${e.n}週れんぞく）` : `とどかず（${fmtSec(e.done)} / ${fmtMin(Math.round((e.goal || 0) / 60))}）`,
+        h('span', { class: 'ywhat num' }, e.rest ? '体調不良でお休み' : e.ok ? `達成（${e.n}週連続）` : `届かず（${fmtSec(e.done)} / ${fmtMin(Math.round((e.goal || 0) / 60))}）`,
           e.settled ? '' : h('span', { class: 'ynote', text: '（まだ決まっていません）' }),
           note ? h('span', { class: 'ynote', text: note }) : ''),
         h('b', { class: 'num' + (e.yen ? ' plus' : ''), text: e.yen ? `+${yen(e.yen)}` : '0円' })) };
@@ -583,7 +583,7 @@
       }
       rows.push({ key: `${x.date} 1 ${x.at}`, el: h('div', { class: 'yrow pay' },
         h('span', { class: 'num', text: md(d) }),
-        h('span', { class: 'ywhat', text: 'わたした' }),
+        h('span', { class: 'ywhat', text: '渡した' }),
         h('b', { class: 'num minus', text: `−${yen(x.yen)}` }), del) });
     }
     rows.sort((a, b) => (a.key < b.key ? 1 : -1));
@@ -615,7 +615,7 @@
   }
   $('allowLock').addEventListener('submit', (e) => {
     e.preventDefault();
-    if ($('allowPass').value.trim() !== PASS) { $('allowPassInfo').textContent = 'パスワードがちがいます'; return; }
+    if ($('allowPass').value.trim() !== PASS) { $('allowPassInfo').textContent = 'パスワードが違います'; return; }
     $('allowLock').hidden = true;
     $('allowAdmin').hidden = false;
     draft = JSON.parse(JSON.stringify(allowRules()));
@@ -630,22 +630,22 @@
     const opened = new Set([...$('allowKids').querySelectorAll('details[open]')].map((d) => d.dataset.kid));
     $('allowKids').replaceChildren(...(kids.length ? kids.map((p) => {
       const s = allowSummary(p.id, st);
-      const amt = h('input', { type: 'number', min: 1, max: 100000, step: 1, inputmode: 'numeric', placeholder: String(Math.max(0, s.left)), 'aria-label': `${p.name}にわたす金額`, style: { flex: '1 1 110px' } });
-      const give = h('button', { class: 'ok', type: 'button', text: 'わたした' });
+      const amt = h('input', { type: 'number', min: 1, max: 100000, step: 1, inputmode: 'numeric', placeholder: String(Math.max(0, s.left)), 'aria-label': `${p.name}に渡す金額`, style: { flex: '1 1 110px' } });
+      const give = h('button', { class: 'ok', type: 'button', text: '渡した' });
       give.addEventListener('click', () => {
         const v = Math.round(Number(amt.value || Math.max(0, s.left)));
         if (!(v > 0 && v <= 100000)) { toast('金額を入れてください'); return; }
         pushAllow({ op: 'pay', pay: { id: newId(), date: dkey(new Date()), person: p.id, yen: v, at: new Date().toISOString() } });
         renderAllowAdmin(); renderAllow();
-        toast(`${p.name}に ${yen(v)} わたしました`);
+        toast(`${p.name}に ${yen(v)} 渡しました`);
       });
       return h('section', { class: 'panel field akid', style: { '--c': colorOf(p) } },
-        h('div', { class: 'atop' }, chip(p.id), h('span', { class: 'abal' }, 'のこり ', h('b', { class: 'num', text: yen(s.left) }))),
-        h('div', { class: 'small num', text: `これまでの合計 ${yen(s.earned)}・わたしずみ ${yen(s.paid)}` }),
+        h('div', { class: 'atop' }, chip(p.id), h('span', { class: 'abal' }, '残金 ', h('b', { class: 'num', text: yen(s.left) }))),
+        h('div', { class: 'small num', text: `これまでの合計 ${yen(s.earned)}・渡し済み ${yen(s.paid)}` }),
         h('div', { class: 'row' }, amt, h('span', { text: '円' }), give),
-        h('p', { class: 'small', text: '金額を空のまま「わたした」を押すと、のこりを全部わたしたことになります。' }),
+        h('p', { class: 'small', text: '金額を空のまま「渡した」を押すと、残金を全部渡したことになります。' }),
         h('details', { class: 'guide', 'data-kid': p.id, open: opened.has(p.id) }, h('summary', { text: 'これまでの週と支払い' }), h('div', { class: 'ylist' }, allowHistRows(p.id, st, true))));
-    }) : [h('p', { class: 'small', text: '下の「ルール」で、おこづかいをもらう子どもをえらんでください。' })]));
+    }) : [h('p', { class: 'small', text: '下の「ルール」で、お小遣いをもらう子どもを選んでください。' })]));
   }
   function renderRules() {
     const r = draft;
@@ -683,22 +683,22 @@
     let msg = 'ルールを保存しました。金額は、これから決まる週から使われます';
     if (rules.start !== before.start) {
       if (validCode(settings.cloud)) pushAllow({ op: 'recalc', weeks: recalcWeeks(allowState()) });
-      msg = 'ルールを保存して、はじめの週から計算しなおしました';
+      msg = 'ルールを保存して、最初の週から計算し直しました';
     }
     $('allowRuleInfo').textContent = msg;
     renderAllowAdmin(); renderAllow();
   });
   $('allowRecalc').addEventListener('click', () => {
     const b = $('allowRecalc'), info = $('allowRecalcInfo');
-    if (!connected()) { info.textContent = '記録の保存先につながっているときにできます（ネットを確かめて、あとでもう一度）'; return; }
+    if (!connected()) { info.textContent = '記録の保存先につながっているときにできます（ネットを確かめて、後でもう一度）'; return; }
     if (!b.classList.contains('sure')) {
-      b.classList.add('sure'); b.textContent = '本当に計算しなおす';
-      setTimeout(() => { b.classList.remove('sure'); b.textContent = '計算しなおす'; }, 5000);
+      b.classList.add('sure'); b.textContent = '本当に計算し直す';
+      setTimeout(() => { b.classList.remove('sure'); b.textContent = '計算し直す'; }, 5000);
       return;
     }
-    b.classList.remove('sure'); b.textContent = '計算しなおす';
+    b.classList.remove('sure'); b.textContent = '計算し直す';
     pushAllow({ op: 'recalc', weeks: recalcWeeks(allowState()) });
-    info.textContent = '今の記録とルールで、はじめの週から計算しなおしました';
+    info.textContent = '今の記録とルールで、最初の週から計算し直しました';
     renderAllowAdmin(); renderAllow();
   });
   $('openAllow').addEventListener('click', openAllow);
@@ -761,14 +761,14 @@
       h('span', { class: 'ring', style: { '--pct': pct } }, h('span', { class: 'face', text: (p.name || '？').slice(0, 1) })),
       h('span', { class: 'name', text: p.name || '？' }),
       h('span', { class: 'today' }, h('b', { class: 'num', text: fmtSec(sec) })),
-      h('span', { class: 'goalline' + (isSick(p, now) ? ' sick' : ''), text: isSick(p, now) ? '今日は お休み（体調不良）' : goal ? (sec >= goal * 60 ? '今日の目標 たっせい' : `今日の目標 ${goal}分`) : '' }),
-      h('span', { class: 'streak', text: st >= 2 ? `${st}日れんぞく` : '' }));
+      h('span', { class: 'goalline' + (isSick(p, now) ? ' sick' : ''), text: isSick(p, now) ? '今日は お休み（体調不良）' : goal ? (sec >= goal * 60 ? '今日の目標達成' : `今日の目標 ${goal}分`) : '' }),
+      h('span', { class: 'streak', text: st >= 2 ? `${st}日連続` : '' }));
     }));
     renderAlert(now);
     const sel = settings.people.filter((p) => selected.has(p.id));
     $('start').disabled = !sel.length;
-    $('startSub').textContent = !sel.length ? '名前をタップしてえらんでね'
-      : sel.length === 1 ? `${sel[0].name} のれんしゅう` : `${sel.map((p) => p.name).join('・')} の連弾`;
+    $('startSub').textContent = !sel.length ? '名前をタップして選んでね'
+      : sel.length === 1 ? `${sel[0].name} の練習` : `${sel.map((p) => p.name).join('・')} の連弾`;
     renderWeek();
     renderAllow();
     renderHist();
@@ -786,7 +786,7 @@
       if (short > 0) {
         rows.push(h('div', { class: 'arow' }, chip(p.id),
           h('span', null, 'あと ', h('b', { class: 'num', text: fmtSec(short) }), ' 足りません',
-            h('span', { class: 'adetail num', text: `きのうまでの目標 ${fmtMin(Math.round(w.goalPast / 60))}・今週 ${fmtSec(w.done)}` }))));
+            h('span', { class: 'adetail num', text: `昨日までの目標 ${fmtMin(Math.round(w.goalPast / 60))}・今週 ${fmtSec(w.done)}` }))));
       }
     }
     if (today.getDay() === 1) {
@@ -807,7 +807,7 @@
     box.replaceChildren(
       h('div', { class: 'atitle', text: rows.length ? '今週の練習が足りていません' : '先週の練習が足りませんでした' }),
       ...rows, ...last,
-      h('div', { class: 'ahint', text: rows.length ? 'ほかの日に少し長く弾いて、今週のうちに取りもどそう' : '今週はがんばろう' }));
+      h('div', { class: 'ahint', text: rows.length ? '他の日に少し長く弾いて、今週のうちに取り戻そう' : '今週はがんばろう' }));
   }
   function svgCheck() {
     const ns = 'http://www.w3.org/2000/svg';
@@ -818,7 +818,7 @@
     s.append(p);
     return s;
   }
-  // v3.4: the chart can go back to earlier weeks (weekBack = how many weeks before this one; the きろく list follows it)
+  // v3.4: the chart can go back to earlier weeks (weekBack = how many weeks before this one; the 記録 list follows it)
   let weekBack = 0;
   const firstMonday = () => mondayOf(parseKey(sinceKey()));
   function shownMonday() {
@@ -834,7 +834,7 @@
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const mon = shownMonday();
     const past = weekBack > 0;
-    $('weekTitle').textContent = !past ? '今週' : weekBack === 1 ? '先週' : `${weekBack}週間まえ`;
+    $('weekTitle').textContent = !past ? '今週' : weekBack === 1 ? '先週' : `${weekBack}週間前`;
     $('weekPrev').disabled = mon <= firstMonday();
     $('weekNext').disabled = !past;
     $('weekNow').hidden = weekBack < 2;
@@ -869,7 +869,7 @@
       return h('div', { class: 'lrow', style: { '--c': colorOf(p) } },
         h('i'), h('span', { class: 'lname', text: p.name || '？' }),
         h('span', { class: 'num' }, h('b', { text: fmtSec(w.done) }), w.goalAll ? ` / ${fmtMin(Math.round(w.goalAll / 60))}` : '',
-          ok ? h('span', { class: 'lok', text: 'たっせい' }) : null),
+          ok ? h('span', { class: 'lok', text: '達成' }) : null),
         h('span', { class: 'lmonth num', text: `${mDay.getMonth() + 1}月 ${fmtSec(month.get(p.id) || 0)}` }));
     }));
   }
@@ -880,11 +880,11 @@
     if (weekBack > 0) {
       const mon = shownMonday(), a = dkey(mon), b = dkey(addDays(mon, 6));
       list = all.filter((r) => r.date >= a && r.date <= b);
-      $('histTitle').textContent = `きろく（${md(mon)}〜${md(addDays(mon, 6))}）`;
+      $('histTitle').textContent = `記録（${md(mon)}〜${md(addDays(mon, 6))}）`;
       if (!list.length) { $('hist').replaceChildren(h('div', { class: 'empty', text: 'この週の記録はありません' })); return; }
-    } else $('histTitle').textContent = 'きろく';
+    } else $('histTitle').textContent = '記録';
     if (!list.length) {
-      $('hist').replaceChildren(h('div', { class: 'empty', text: 'まだ記録がありません。名前をえらんで「れんしゅうスタート」を押してね。' }));
+      $('hist').replaceChildren(h('div', { class: 'empty', text: 'まだ記録がありません。名前を選んで「練習スタート」を押してね。' }));
       return;
     }
     $('hist').replaceChildren(...list.map((r) => histRow(r)));
@@ -892,12 +892,12 @@
   function histRow(r, ...tail) {
     const who = r.people.length ? r.people.map((id) => chip(id, r.names)) : [h('span', { class: 'chip', text: r.names })];
     return h('div', { class: 'hrow' },
-      h('div', null, h('div', { class: 'when num', text: `${fmtDate(r.date)} ${r.start}${r.how === '手で追加' ? '（手で追加）' : ''}${r.editedAt ? '（なおした）' : ''}` }), h('div', { class: 'who' }, who)),
+      h('div', null, h('div', { class: 'when num', text: `${fmtDate(r.date)} ${r.start}${r.how === '手で追加' ? '（手で追加）' : ''}${r.editedAt ? '（直した）' : ''}` }), h('div', { class: 'who' }, who)),
       h('div', { class: 'min num', text: fmtSec(secOf(r)) }),
       ...tail);
   }
 
-  // ---------- 記録をなおす (v3.3, password): sick days, sessions added by hand, who played, delete ----------
+  // ---------- 記録を直す (v3.3, password): sick days, sessions added by hand, who played, delete ----------
   const fdlg = $('fixDlg');
   const peopleToggles = (sel, onToggle) => settings.people.map((p) => h('button', {
     type: 'button', class: 'chip', 'aria-pressed': sel.has(p.id) ? 'true' : 'false',
@@ -921,7 +921,7 @@
   }
   $('fixLock').addEventListener('submit', (e) => {
     e.preventDefault();
-    if ($('fixPass').value.trim() !== PASS) { $('fixPassInfo').textContent = 'パスワードがちがいます'; return; }
+    if ($('fixPass').value.trim() !== PASS) { $('fixPassInfo').textContent = 'パスワードが違います'; return; }
     $('fixLock').hidden = true;
     $('fixAdmin').hidden = false;
     $('sickDate').value = dkey(new Date());
@@ -964,7 +964,7 @@
       h('span', { class: 'num', text: fmtDate(k) }),
       h('span', { class: 'ywhat' }, settings.sick[k].map((id) => chip(id))),
       h('span'),
-      h('button', { class: 'del', type: 'button', text: 'えらぶ', onclick: () => { $('sickDate').value = k; renderSick(); } }))) : [h('div', { class: 'empty', text: 'まだありません' })]));
+      h('button', { class: 'del', type: 'button', text: '選ぶ', onclick: () => { $('sickDate').value = k; renderSick(); } }))) : [h('div', { class: 'empty', text: 'まだありません' })]));
   }
   $('sickDate').addEventListener('change', renderSick);
 
@@ -978,7 +978,7 @@
     const min = Math.round(Number($('manualMin').value));
     const date = $('manualDate').value;
     const ids = settings.people.filter((p) => manualSel.has(p.id)).map((p) => p.id);
-    if (!ids.length) { toast('だれの記録か えらんでください'); return; }
+    if (!ids.length) { toast('誰の記録か選んでください'); return; }
     if (!(min > 0 && min <= 600) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { toast('日付と分を入れてください'); return; }
     const rec = { id: newId(), date, start: '', end: '', min, sec: min * 60, people: ids, names: namesOf(ids), how: '手で追加', savedAt: new Date().toISOString() };
     addRecord(rec);
@@ -998,15 +998,15 @@
         const sel = editing.sel;
         return h('div', { class: 'hrow fixing' },
           h('div', null, h('div', { class: 'when num', text: `${fmtDate(r.date)} ${r.start}・${fmtSec(secOf(r))}` }),
-            h('div', { class: 'small', text: 'だれの記録？（連弾は ぜんいん）' }),
+            h('div', { class: 'small', text: '誰の記録？（連弾は全員）' }),
             h('div', { class: 'row', style: { 'margin-top': '4px' } }, peopleToggles(sel, (id) => { sel.has(id) ? sel.delete(id) : sel.add(id); renderFixHist(); }))),
           h('div', { class: 'fixbtns' },
             h('button', { class: 'ok', type: 'button', text: '保存', onclick: () => {
               const ids = settings.people.map((p) => p.id).filter((id) => sel.has(id));
-              if (!ids.length) { toast('だれの記録か えらんでください'); return; }
+              if (!ids.length) { toast('誰の記録か選んでください'); return; }
               editing = null;
               const next = updateRecord(r.id, ids);
-              if (next) { rejudgeFrom(r.date); toast(`${next.names}の記録に なおしました`); }
+              if (next) { rejudgeFrom(r.date); toast(`${next.names}の記録に 直しました`); }
               renderFixHist(); renderHome();
             } }),
             h('button', { class: 'del', type: 'button', text: 'やめる', onclick: () => { editing = null; renderFixHist(); } })));
@@ -1022,7 +1022,7 @@
         renderFixHist(); renderHome(); toast('記録を消しました');
       });
       return histRow(r, h('div', { class: 'fixbtns' },
-        h('button', { class: 'ghost slim', type: 'button', text: '人をなおす', onclick: () => { editing = { id: r.id, sel: new Set(r.people) }; renderFixHist(); } }),
+        h('button', { class: 'ghost slim', type: 'button', text: '人を直す', onclick: () => { editing = { id: r.id, sel: new Set(r.people) }; renderFixHist(); } }),
         del));
     }));
   }
@@ -1117,7 +1117,7 @@
       return navigator.mediaDevices.getUserMedia(MIC);
     }
   }
-  // 楽譜の音を鳴らしているあいだはマイクを止める（iPad は録音中だと再生の音が小さくなるため）。
+  // 楽譜の音を鳴らしている間はマイクを止める（iPad は録音中だと再生の音が小さくなるため）。
   // AudioContext は動かしたままにして、止めたあとはタップなしでマイクだけつなぎ直す
   function pauseMic() {
     const a = audio;
@@ -1224,11 +1224,11 @@
     $('resUndo').hidden = !rec;
     if (rec) {
       addRecord(rec);
-      $('resMsg').textContent = `${names}、おつかれさま！`;
+      $('resMsg').textContent = `${names}、お疲れさま！`;
       const m = Math.floor(rec.sec / 60), sc = rec.sec % 60;
       $('resMin').replaceChildren(...(m ? [String(m), h('small', { text: '分' })] : []), String(sc), h('small', { text: '秒' }));
       const totalSec = Math.round((now - s.start) / 1000);
-      $('resNote').textContent = `${rec.start}〜${rec.end} の記録です` + (totalSec - rec.sec >= 120 ? `（スタートから ${fmtSec(totalSec)}のうち、ピアノが鳴っていたあいだ）` : '');
+      $('resNote').textContent = `${rec.start}〜${rec.end} の記録です` + (totalSec - rec.sec >= 120 ? `（スタートから ${fmtSec(totalSec)}のうち、ピアノが鳴っていた間）` : '');
       $('resUndo').onclick = () => { removeRecord(rec.id); toast('記録を取り消しました'); backHome(); };
     } else {
       const total = Math.round((now - s.start) / 60000);
@@ -1260,13 +1260,13 @@
       const weekShort = w.goalPast - w.done;
       const ar = allowRules();
       const allowLine = ar.kids.includes(id) && mondayOf(today) >= mondayOf(parseKey(ar.start)) && weekDone(w)
-        ? h('div', { class: 'small goal', text: `今週の目標たっせい！ おこづかい +${yen(yenFor(ar.yen, allowSummary(id, allowState()).n + 1))}` }) : '';
+        ? h('div', { class: 'small goal', text: `今週の目標達成！ お小遣い +${yen(yenFor(ar.yen, allowSummary(id, allowState()).n + 1))}` }) : '';
       return h('div', { style: { '--c': colorOf(p) } }, chip(id),
         h('b', { class: 'num', text: `今日 ${fmtSec(sec)}` }),
-        goal && sec >= goal ? h('span', { class: 'goal', text: '今日の目標たっせい！' }) : (goal ? h('span', { class: 'small num', text: `今日の目標まで あと${fmtSec(goal - sec)}` }) : ''),
+        goal && sec >= goal ? h('span', { class: 'goal', text: '今日の目標達成！' }) : (goal ? h('span', { class: 'small num', text: `今日の目標まで あと${fmtSec(goal - sec)}` }) : ''),
         weekShort > 0 ? h('div', { class: 'small num warnline', text: `今週は あと${fmtSec(weekShort)} 足りません` }) : '',
         allowLine,
-        st >= 2 ? h('div', { class: 'small', text: `${st}日れんぞく` }) : '');
+        st >= 2 ? h('div', { class: 'small', text: `${st}日連続` }) : '');
     }));
   }
   function backHome() { weekBack = 0; show('home'); renderHome(); refreshCloud(true); }
@@ -1290,7 +1290,7 @@
       sess.last = now;
       sess.prevNote = now;
       st.className = 'status on';
-      $('micText').textContent = '楽譜の音を鳴らしています（れんしゅう中として数えます）';
+      $('micText').textContent = '楽譜の音を鳴らしています（練習中として数えます）';
     } else if (live) {
       const heard = sess.prevNote && now - sess.prevNote < 4000;
       st.className = 'status' + (heard ? ' on' : '') + (st.classList.contains('flash') ? ' flash' : '');
@@ -1303,7 +1303,7 @@
     } else {
       st.className = 'status off';
       $('micText').textContent = (a && a.error) ? a.error + '（タップでやり直す）' : (a && !a.stream ? 'マイクを準備しています…' : 'マイクが止まっています。ここをタップして再開');
-      auto = 'マイクが止まっているあいだは、自動では終わりません';
+      auto = 'マイクが止まっている間は、自動では終わりません';
     }
     $('autoInfo').textContent = auto;
     persistSession();
@@ -1337,7 +1337,7 @@
     }
     renderPill();
   }
-  // the top bar always says whether practice is being timed: green 「れんしゅう中 12:34」, or orange
+  // the top bar always says whether practice is being timed: green 「練習中 12:34」, or orange
   // 「スタートしていません」 on the score and on the home screen (2026-12-05: often noticed only after 10 minutes of playing)
   function renderPill() {
     const pill = $('pill');
@@ -1347,7 +1347,7 @@
     pill.classList.toggle('idle', idle);
     if (!show) return;
     const narrow = window.innerWidth < 420;   // iPad Split View: keep the tabs readable
-    $('pillText').textContent = sess ? `${narrow ? '' : 'れんしゅう中 '}${fmtClock(Date.now() - sess.start)}` : (narrow ? 'スタート前' : 'スタートしていません');
+    $('pillText').textContent = sess ? `${narrow ? '' : '練習中 '}${fmtClock(Date.now() - sess.start)}` : (narrow ? 'スタート前' : 'スタートしていません');
   }
   $('tabLog').addEventListener('click', () => setView('log'));
   $('tabScore').addEventListener('click', () => setView('score'));
@@ -1452,7 +1452,7 @@
     if (!changed) return;
     syncState = validCode(url) ? 'wait' : 'local';
     queue = queue.filter((q) => q.action !== 'settings');
-    // おこづかい: payments and rules made here go to the new place; week results are judged again there
+    // お小遣い: payments and rules made here go to the new place; week results are judged again there
     allowBase = {};
     allowQ = allowQ.filter((o) => o.op !== 'settle' && o.op !== 'recalc');
     save(LS.allow, allowBase); save(LS.allowQ, allowQ);
@@ -1498,11 +1498,11 @@
   $('songKeyTest').addEventListener('click', async () => {
     const info = $('songKeyInfo');
     if (!normKey($('songKey').value)) { info.textContent = '合言葉を入れてください'; return; }
-    info.textContent = 'たしかめています…';
+    info.textContent = '確かめています…';
     try {
-      info.textContent = (await checkSongKey($('songKey').value)) ? '合言葉は正しいです（とじると保存します）' : '合言葉がちがいます';
+      info.textContent = (await checkSongKey($('songKey').value)) ? '合言葉は正しいです（閉じると保存します）' : '合言葉が違います';
     } catch (e) {
-      info.textContent = 'たしかめられませんでした（ネットにつながっているか確認してください）';
+      info.textContent = '確かめられませんでした（ネットにつながっているか確認してください）';
     }
   });
   $('setupLink').addEventListener('click', async () => {
@@ -1540,12 +1540,12 @@
   $('cloudTest').addEventListener('click', async () => {
     const code = $('cloudCode').value.trim();
     const info = $('cloudInfo');
-    if (!validCode(code)) { info.textContent = '接続コードの形がちがいます（KIROKU1: で始まる文字をまるごと貼ってください）'; return; }
-    info.textContent = 'たしかめています…';
+    if (!validCode(code)) { info.textContent = '接続コードの形が違います（KIROKU1: で始まる文字をまるごと貼ってください）'; return; }
+    info.textContent = '確かめています…';
     try {
       const tree = await GHStore.create(GHStore.decodeCode(code)).tree();
       const n = tree.filter((f) => (L.kindOf(f.path) || {}).kind === 'pianoYear').length;
-      info.textContent = `つながりました（ピアノの記録ファイル ${n}こ）。とじると保存します`;
+      info.textContent = `つながりました（ピアノの記録ファイル ${n}個）。閉じると保存します`;
     } catch (e) {
       info.textContent = e.kind === 'offline' ? 'ネットにつながっていません'
         : e.kind === 'auth' ? 'つながりません。接続コードの期限が切れているかもしれません'
@@ -1554,7 +1554,7 @@
   });
 
   // microphone test
-  const REASON = { drift: '音の高さがゆれる', unstable: 'すぐ消える音', short: '短すぎる', swell: 'あとから大きくなる', 'no-partials': '音程のない音' };
+  const REASON = { drift: '音の高さが揺れる', unstable: 'すぐ消える音', short: '短すぎる', swell: '後から大きくなる', 'no-partials': '音程のない音' };
   function startTest() {
     let nP = 0, nO = 0;
     $('tPiano').textContent = '0'; $('tOther').textContent = '0';

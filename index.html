@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>ピアノれんしゅう記録</title>
+<title>ピアノ練習記録</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="れんしゅう">
+<meta name="apple-mobile-web-app-title" content="練習">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#f3f5f9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#10151d" media="(prefers-color-scheme: dark)">
@@ -247,7 +247,7 @@ input[type=text], input[type=url], input[type=number], input[type=date], select,
 body.score .wrap { display: none; }
 .guide summary { cursor: pointer; font-weight: 700; color: var(--p4); }
 .guide ol { margin: 10px 0 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
-/* おこづかい */
+/* お小遣い */
 .allow { display: flex; flex-direction: column; gap: 12px; }
 .akid { display: flex; flex-direction: column; gap: 3px; }
 .allow .akid + .akid { border-top: 1px solid var(--line); padding-top: 12px; }
@@ -282,7 +282,7 @@ body.score .wrap { display: none; }
 <nav class="nav">
   <div class="nav-in">
     <div class="tabs" role="tablist">
-      <button type="button" role="tab" id="tabLog" aria-selected="true">れんしゅう</button>
+      <button type="button" role="tab" id="tabLog" aria-selected="true">練習</button>
       <button type="button" role="tab" id="tabScore" aria-selected="false">楽譜</button>
     </div>
     <button type="button" class="pill num" id="pill" hidden><i></i><span id="pillText"></span></button>
@@ -296,7 +296,7 @@ body.score .wrap { display: none; }
   <main id="home" class="wrap" style="gap:20px">
     <header>
       <div>
-        <h1>ピアノれんしゅう</h1>
+        <h1>ピアノ練習</h1>
         <div class="date" id="today"></div>
       </div>
       <button class="icon-btn" id="openSettings" aria-label="設定">
@@ -307,11 +307,11 @@ body.score .wrap { display: none; }
     <section class="alert" id="alert" role="status" hidden></section>
 
     <section>
-      <p class="label">だれが れんしゅうする？（連弾は ぜんいん えらぶ）</p>
+      <p class="label">誰が練習する？（連弾は全員選ぶ）</p>
       <div class="people" id="people"></div>
     </section>
 
-    <button class="primary" id="start" disabled>れんしゅうスタート<small id="startSub">名前をタップしてえらんでね</small></button>
+    <button class="primary" id="start" disabled>練習スタート<small id="startSub">名前をタップして選んでね</small></button>
     <p class="hint">ピアノの音が <span id="autoMinHint">5</span>分 聞こえないと、自動で終わります</p>
 
     <section class="panel">
@@ -319,17 +319,17 @@ body.score .wrap { display: none; }
         <span class="wnav"><button class="wbtn" type="button" id="weekPrev" aria-label="前の週">‹</button><span class="num" id="weekRange"></span><button class="wbtn" type="button" id="weekNext" aria-label="次の週">›</button></span></h2>
       <div class="week" id="week"></div>
       <div class="legend" id="legend"></div>
-      <button class="linkish wback" type="button" id="weekNow" hidden>今週にもどる</button>
+      <button class="linkish wback" type="button" id="weekNow" hidden>今週に戻る</button>
     </section>
 
     <section class="panel" id="allowPanel" hidden>
-      <h2>おこづかい <button class="linkish" id="openAllow">おとなの人</button></h2>
+      <h2>お小遣い <button class="linkish" id="openAllow">大人の人</button></h2>
       <div class="allow" id="allowList"></div>
       <details class="guide" id="allowMore" style="margin-top:12px"><summary>これまでの週</summary><div id="allowHist"></div></details>
     </section>
 
     <section class="panel">
-      <h2><span class="ptitle" id="histTitle">きろく</span> <button class="linkish" id="openFix">なおす（おとなの人）</button></h2>
+      <h2><span class="ptitle" id="histTitle">記録</span> <button class="linkish" id="openFix">直す（大人の人）</button></h2>
       <div class="hist" id="hist"></div>
     </section>
     <p class="sync" id="sync"></p>
@@ -342,7 +342,7 @@ body.score .wrap { display: none; }
     <div class="timer-sub" id="timerSub">スタートしてからの時間</div>
     <button class="status" id="micStatus" type="button"><span class="dot"></span><span id="micText">マイクを準備しています…</span></button>
     <div class="auto num" id="autoInfo"></div>
-    <button class="danger" id="stop">れんしゅう終了</button>
+    <button class="danger" id="stop">練習終了</button>
   </main>
 
   <!-- result -->
@@ -361,11 +361,11 @@ body.score .wrap { display: none; }
 
 <dialog id="settings">
   <div class="dlg">
-    <div class="dlg-head"><h2>設定</h2><button class="ok" id="closeSettings">とじる</button></div>
-    <p class="small" id="welcome" hidden>はじめに、れんしゅうする人の名前を入れてください。あとから変えられます。</p>
+    <div class="dlg-head"><h2>設定</h2><button class="ok" id="closeSettings">閉じる</button></div>
+    <p class="small" id="welcome" hidden>初めに、練習する人の名前を入れてください。後から変えられます。</p>
 
     <section class="panel">
-      <h2>れんしゅうする人 <span>1日の目標（土日・祝日は休日）</span></h2>
+      <h2>練習する人 <span>1日の目標（土日・祝日は休日）</span></h2>
       <div class="field" id="pEdit"></div>
       <div class="row" style="margin-top:10px"><button class="ghost" id="pAdd">人を追加</button></div>
     </section>
@@ -373,7 +373,7 @@ body.score .wrap { display: none; }
     <section class="panel field">
       <h2>レッスンの日</h2>
       <div class="seg" id="lessonSeg"></div>
-      <p class="small">ピアノのレッスンがある土曜日をタップしてください。その日は休日の目標のかわりに「レッスン日」の目標になります。</p>
+      <p class="small">ピアノのレッスンがある土曜日をタップしてください。その日は休日の目標の代わりに「レッスン日」の目標になります。</p>
     </section>
 
     <section class="panel field">
@@ -418,13 +418,13 @@ body.score .wrap { display: none; }
       <label class="field"><span>接続コード（KIROKU1: で始まる文字）</span>
         <textarea id="cloudCode" rows="2" placeholder="KIROKU1:…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
       <div class="row"><button class="ghost" id="cloudTest">つながるか確かめる</button><span class="small" id="cloudInfo"></span></div>
-      <p class="small">未設定のあいだは、この端末の中にだけ保存します。つなげると、それまでの記録もまとめて送ります。空にしてとじると、接続を外します。</p>
+      <p class="small">未設定の間は、この端末の中にだけ保存します。つなげると、それまでの記録もまとめて送ります。空にして閉じると、接続を外します。</p>
       <details class="guide">
-        <summary>つなげかた</summary>
+        <summary>つなげ方</summary>
         <ol>
           <li>接続コードは「習慣きろく」と同じものです。習慣きろくの 設定 →「記録の保存先」→「接続コードをコピー」でコピーできます</li>
           <li>コピーした接続コードを LINE やメールで自分に送り、iPad でこの欄に貼り付ける</li>
-          <li>「つながるか確かめる」を押して、「つながりました」と出たら、とじる</li>
+          <li>「つながるか確かめる」を押して、「つながりました」と出たら、閉じる</li>
           <li>接続コードはパスワードと同じです。家族以外には送らないでください</li>
         </ol>
       </details>
@@ -435,33 +435,33 @@ body.score .wrap { display: none; }
 
 <dialog id="allowDlg">
   <div class="dlg">
-    <div class="dlg-head"><h2>おこづかい</h2><button class="ok" id="closeAllow">とじる</button></div>
+    <div class="dlg-head"><h2>お小遣い</h2><button class="ok" id="closeAllow">閉じる</button></div>
     <form id="allowLock" class="panel field">
-      <p class="small">おとなの人だけが使う画面です。</p>
+      <p class="small">大人の人だけが使う画面です。</p>
       <label class="field"><span>パスワード</span>
         <input type="password" id="allowPass" inputmode="numeric" autocomplete="off" style="max-width:200px"></label>
-      <div class="row"><button class="ok" type="submit">ひらく</button><span class="small" id="allowPassInfo"></span></div>
+      <div class="row"><button class="ok" type="submit">開く</button><span class="small" id="allowPassInfo"></span></div>
     </form>
     <div id="allowAdmin" class="field" style="gap:16px" hidden>
       <div id="allowKids" class="field" style="gap:16px"></div>
 
       <section class="panel field">
         <h2>ルール</h2>
-        <p class="small">月曜〜日曜の1週間で、週の目標（平日・休日の目標の合計）に届いたら、その週のおこづかいがもらえます。続いた週の数で金額が上がり、最後の金額がそのあとずっと続きます。届かなかった週は 0円で、次の週から1週目に戻ります。</p>
+        <p class="small">月曜〜日曜の1週間で、週の目標（平日・休日の目標の合計）に届いたら、その週のお小遣いがもらえます。続いた週の数で金額が上がり、最後の金額がそのあとずっと続きます。届かなかった週は 0円で、次の週から1週目に戻ります。</p>
         <div class="field" id="yenRows"></div>
-        <div class="row"><button class="ghost" id="yenMore" type="button">週をふやす</button><button class="ghost" id="yenLess" type="button">週をへらす</button></div>
-        <label class="field"><span>数えはじめる週</span><input type="date" id="allowStart" style="max-width:220px"></label>
+        <div class="row"><button class="ghost" id="yenMore" type="button">週を増やす</button><button class="ghost" id="yenLess" type="button">週を減らす</button></div>
+        <label class="field"><span>数え始める週</span><input type="date" id="allowStart" style="max-width:220px"></label>
         <span class="small" id="allowStartNote"></span>
-        <div class="field"><span class="small">おこづかいをもらう人</span><div class="row" id="allowWho"></div></div>
+        <div class="field"><span class="small">お小遣いをもらう人</span><div class="row" id="allowWho"></div></div>
         <div class="row"><button class="ok" id="allowSaveRules" type="button">ルールを保存</button></div>
         <span class="small" id="allowRuleInfo"></span>
         <p class="small">金額を変えても、もう決まった週の金額はそのままです。週の結果は、その週が終わった次の月曜日に決まります。</p>
       </section>
 
       <section class="panel field">
-        <h2>計算しなおす</h2>
-        <p class="small">決まったあとで記録を手で追加したり消したりしたときや、目標・金額を前の週から変えたいときに使います。今の記録・目標・金額で、はじめの週から全部計算しなおします（支払いの記録はそのままです）。</p>
-        <div class="row"><button class="ghost" id="allowRecalc" type="button">計算しなおす</button></div>
+        <h2>計算し直す</h2>
+        <p class="small">決まった後で記録を手で追加したり消したりしたときや、目標・金額を前の週から変えたいときに使います。今の記録・目標・金額で、最初の週から全部計算し直します（支払いの記録はそのままです）。</p>
+        <div class="row"><button class="ghost" id="allowRecalc" type="button">計算し直す</button></div>
         <span class="small" id="allowRecalcInfo"></span>
       </section>
     </div>
@@ -470,17 +470,17 @@ body.score .wrap { display: none; }
 
 <dialog id="fixDlg">
   <div class="dlg">
-    <div class="dlg-head"><h2>記録をなおす</h2><button class="ok" id="closeFix">とじる</button></div>
+    <div class="dlg-head"><h2>記録を直す</h2><button class="ok" id="closeFix">閉じる</button></div>
     <form id="fixLock" class="panel field">
-      <p class="small">おとなの人だけが使う画面です。</p>
+      <p class="small">大人の人だけが使う画面です。</p>
       <label class="field"><span>パスワード</span>
         <input type="password" id="fixPass" inputmode="numeric" autocomplete="off" style="max-width:200px"></label>
-      <div class="row"><button class="ok" type="submit">ひらく</button><span class="small" id="fixPassInfo"></span></div>
+      <div class="row"><button class="ok" type="submit">開く</button><span class="small" id="fixPassInfo"></span></div>
     </form>
     <div id="fixAdmin" class="field" style="gap:16px" hidden>
       <section class="panel field">
         <h2>体調不良でお休み</h2>
-        <p class="small">日付をえらんで、お休みする人をタップします。その人のその日の目標は 0分になり、週の目標（おこづかいの週も）にも数えません。もう一度タップすると取り消します。</p>
+        <p class="small">日付を選んで、お休みする人をタップします。その人のその日の目標は 0分になり、週の目標（お小遣いの週も）にも数えません。もう一度タップすると取り消します。</p>
         <input type="date" id="sickDate" style="max-width:220px" aria-label="お休みの日">
         <div class="row" id="sickWho"></div>
         <div class="ylist" id="sickList"></div>
@@ -488,7 +488,7 @@ body.score .wrap { display: none; }
 
       <section class="panel field">
         <h2>手で追加</h2>
-        <p class="small">スタートを押しわすれたときや、ほかの場所で練習したときに。</p>
+        <p class="small">スタートを押し忘れたときや、他の場所で練習したときに。</p>
         <form id="manual" class="field">
           <div class="row" id="manualWho"></div>
           <div class="row">
@@ -500,8 +500,8 @@ body.score .wrap { display: none; }
       </section>
 
       <section class="panel field">
-        <h2>きろく</h2>
-        <p class="small">ちがう人で記録したときは「人をなおす」で、だれの記録かを変えられます。</p>
+        <h2>記録</h2>
+        <p class="small">違う人で記録したときは「人を直す」で、誰の記録かを変えられます。</p>
         <div class="hist" id="fixHist"></div>
       </section>
     </div>
